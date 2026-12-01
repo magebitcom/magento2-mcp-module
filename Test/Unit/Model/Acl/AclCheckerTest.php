@@ -63,6 +63,21 @@ class AclCheckerTest extends TestCase
         $this->checker = new AclChecker($this->aclBuilder, $factory, new AclPolicy($this->aclBuilder), $this->scope);
     }
 
+    /**
+     * The answer comes from the ACL policy itself, never from whatever PolicyInterface preference an area sets
+     * (the framework default allows everything).
+     */
+    public function testTheCheckerAsksTheAclPolicyItself(): void
+    {
+        $types = [];
+        foreach ((new \ReflectionClass(AclChecker::class))->getConstructor()?->getParameters() ?? [] as $parameter) {
+            $type = $parameter->getType();
+            $types[$parameter->getName()] = $type instanceof \ReflectionNamedType ? $type->getName() : null;
+        }
+
+        self::assertSame(AclPolicy::class, $types['aclPolicy'] ?? null);
+    }
+
     public function testAResourceOutsideTheAclTreeIsDeniedEvenToAFullRole(): void
     {
         $this->acl->method('isAllowed')->willReturn(true);
