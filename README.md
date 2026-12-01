@@ -284,7 +284,7 @@ Five separate admin-role permissions gate the module so a token-manager role nee
 - `Magebit_Mcp::mcp_tool_management` — enable and disable individual tools, see [Managing tools](#managing-tools)
 - `Magebit_Mcp::config` — change settings under *Stores → Configuration → Magebit → MCP Server*
 
-Each MCP tool is also gated by its own admin-role permission under `Magebit_Mcp::tools`. Restrict admins to the subset they should be able to drive.
+Each MCP tool is also gated by its own admin-role permission under `Magebit_Mcp::tools`. Restrict admins to the subset they should be able to drive. MCP permission checks give the answer the admin panel gives the same admin user, including extensions that change it (with Hyvä Advanced Admin Permissions: every role the user holds, restrictive roles and expiring grants).
 
 ## Managing tools
 

@@ -410,9 +410,6 @@ class ToolGrantResolverTest extends TestCase
 
         $allowed = static fn (string $resource): bool => !in_array($resource, $deniedResources, true);
         $acl = $this->createMock(AclChecker::class);
-        $acl->method('isAllowedForRole')->willReturnCallback(
-            static fn (string $role, string $resource): bool => $allowed($resource)
-        );
         $acl->method('isAllowed')->willReturnCallback(
             static fn (User $user, string $resource): bool => $allowed($resource)
         );
