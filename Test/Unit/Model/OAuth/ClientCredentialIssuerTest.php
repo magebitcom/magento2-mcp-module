@@ -125,6 +125,26 @@ class ClientCredentialIssuerTest extends TestCase
         $this->issuer->issue('test', ['https://example.com/cb#bar'], ['catalog.product.get']);
     }
 
+    public function testIssueRejectsRedirectWithUserinfo(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->issuer->issue('test', ['https://user:pass@example.com/cb'], ['catalog.product.get']);
+    }
+
+    public function testEditedRedirectUrisAreValidatedLikeNewOnes(): void
+    {
+        $this->issuer->assertRedirectUrisValid(['https://example.com/cb', 'http://127.0.0.1:8080/cb']);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->issuer->assertRedirectUrisValid(['https://example.com/cb', 'http://example.com/cb']);
+    }
+
+    public function testEditedRedirectUriListMustNotBeEmpty(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->issuer->assertRedirectUrisValid([]);
+    }
+
     public function testIssueAcceptsHttpLocalhost(): void
     {
         $this->stubHappyPath();

@@ -50,15 +50,10 @@ class ClientCredentialIssuer
         if (trim($name) === '') {
             throw new InvalidArgumentException('Client name is required.');
         }
-        if ($redirectUris === []) {
-            throw new InvalidArgumentException('At least one redirect URI is required.');
-        }
         if ($allowedTools === []) {
             throw new InvalidArgumentException('At least one allowed tool is required.');
         }
-        foreach ($redirectUris as $uri) {
-            $this->assertRedirectUriValid($uri);
-        }
+        $this->assertRedirectUrisValid($redirectUris);
 
         $options = $auth ?? AuthorizationOptions::personalDefault();
         $clientId = self::generateUuidV4();
@@ -117,6 +112,24 @@ class ClientCredentialIssuer
     }
 
     /**
+     * The redirect URI rules, for a new client and for one being edited: at least one URI, each an absolute HTTPS
+     * URI (or plain HTTP on localhost / 127.0.0.1) without query, fragment or userinfo.
+     *
+     * @param array<int, mixed> $redirectUris
+     * @return void
+     * @throws InvalidArgumentException
+     */
+    public function assertRedirectUrisValid(array $redirectUris): void
+    {
+        if ($redirectUris === []) {
+            throw new InvalidArgumentException('At least one redirect URI is required.');
+        }
+        foreach ($redirectUris as $uri) {
+            $this->assertRedirectUriValid($uri);
+        }
+    }
+
+    /**
      * @param mixed $uri
      * @return void
      * @throws InvalidArgumentException
@@ -135,7 +148,9 @@ class ClientCredentialIssuer
         }
 
         $parts = parse_url($uri);
-        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])
+            || isset($parts['user']) || isset($parts['pass'])
+        ) {
             throw $this->redirectUriException();
         }
 

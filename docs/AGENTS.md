@@ -123,7 +123,7 @@ bin/magento magebit:mcp:oauth:client:create \
   --tool catalog.product.list --tool sales.order.get
 ```
 
-The redirect URI must match the client's callback **byte for byte** and must be HTTPS (`http://localhost` and `http://127.0.0.1` are allowed for development). Get it from the client's own documentation — do not guess it.
+The redirect URI must match the client's callback **byte for byte** and must be HTTPS (`http://localhost` and `http://127.0.0.1` are allowed for development), without a query string, fragment or `user:password@`; the same rule applies when a client is edited in the admin panel. Get it from the client's own documentation — do not guess it.
 
 Tool surface: repeat `--tool` for an explicit list, or pass `--allow-all-tools` to also cover tools installed later. Unknown tool names are rejected, so a typo fails loudly rather than silently narrowing the client.
 
