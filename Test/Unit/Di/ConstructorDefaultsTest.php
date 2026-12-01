@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
+use SplFileInfo;
 
 /**
  * `setup:di:compile` writes every optional constructor argument's default into generated/metadata with
@@ -24,13 +25,14 @@ class ConstructorDefaultsTest extends TestCase
     {
         $root = dirname(__DIR__, 3);
         $offenders = [];
-        foreach (['Model', 'Controller', 'Console', 'Block', 'Helper', 'Plugin', 'Tool', 'Ui', 'Cron', 'Prompt'] as $dir) {
+        $dirs = ['Model', 'Controller', 'Console', 'Block', 'Helper', 'Plugin', 'Tool', 'Ui', 'Cron', 'Prompt'];
+        foreach ($dirs as $dir) {
             if (!is_dir($root . '/' . $dir)) {
                 continue;
             }
             $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $dir));
             foreach ($files as $file) {
-                if (!$file->isFile() || $file->getExtension() !== 'php') {
+                if (!$file instanceof SplFileInfo || !$file->isFile() || $file->getExtension() !== 'php') {
                     continue;
                 }
                 $class = 'Magebit\\Mcp\\' . str_replace(
