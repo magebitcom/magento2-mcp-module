@@ -13,6 +13,7 @@ use Magebit\Mcp\Api\Data\TokenInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Exception\ForbiddenException;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\Auth\AdminLock;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\AuthenticatedContext;
 use Magebit\Mcp\Model\Auth\WriteAccess;
@@ -242,6 +243,9 @@ class JobAccessGuard
         }
         if ((int) $admin->getIsActive() !== 1) {
             throw new ForbiddenException('The admin user who started this job is no longer active.');
+        }
+        if (AdminLock::isLocked($admin)) {
+            throw new ForbiddenException('The admin user who started this job is locked.');
         }
         return $admin;
     }

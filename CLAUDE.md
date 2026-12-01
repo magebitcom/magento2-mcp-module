@@ -47,7 +47,7 @@ Local smoke-testing via MCP Inspector: see `dev/inspector/README.md`. For self-s
 Every `POST /mcp` runs this fixed sequence. Every stage has an audit row flushed from the `finally` block — unauthenticated attempts leave a trail; the only exception is a `server/discover` probe answered `-32601`, which is not written:
 
 1. **Origin header** — `Model/Validator/OriginValidator`, DNS-rebinding defense, allowlist in store config.
-2. **Bearer auth** — `Model/Auth/TokenAuthenticator`. 401 + `WWW-Authenticate: Bearer` on failure. Tokens are HMAC-SHA256 hashed at rest (keyed by the install's `crypt/key`).
+2. **Bearer auth** — `Model/Auth/TokenAuthenticator`. 401 + `WWW-Authenticate: Bearer` on failure. Tokens are HMAC-SHA256 hashed at rest (keyed by the install's `crypt/key`). A token is refused when its admin user is deleted, inactive or locked (`admin_user.lock_expires` in the future, `Model/Auth/AdminLock`); jobs are refused the same way.
 3. **Body parse** — JSON-RPC envelope. Body capped at 256 KiB (`MAX_BODY_BYTES`) so unauthenticated attackers can't OOM the FPM worker pre-auth.
 4. **`Mcp-Protocol-Version` header** — `Model/Validator/ProtocolVersionValidator` (required on every request *after* `initialize`; tolerates folded duplicates).
 5. **Dispatch** — `Model/JsonRpc/Dispatcher` routes by method to the DI-registered handler, passing `AuthenticatedContext`.

@@ -170,6 +170,8 @@ class JobRunnerTest extends TestCase
 
     private bool $adminActive = true;
 
+    private bool $adminLocked = false;
+
     private bool $serverEnabled = true;
 
     private ?int $tokenClientId = null;
@@ -246,6 +248,11 @@ class JobRunnerTest extends TestCase
         $this->admin = $this->createMock(User::class);
         $this->admin->method('getId')->willReturn(7);
         $this->admin->method('getIsActive')->willReturnCallback(fn (): string => $this->adminActive ? '1' : '0');
+        $this->admin->method('getData')->willReturnCallback(
+            fn (string $key = ''): ?string => $key === 'lock_expires' && $this->adminLocked
+                ? gmdate('Y-m-d H:i:s', time() + 3600)
+                : null
+        );
         $this->admins = $this->createMock(AdminUserLookup::class);
         $this->admins->method('getById')->willReturnCallback(function (int $id): User {
             if ($id !== 7) {
@@ -1051,6 +1058,7 @@ class JobRunnerTest extends TestCase
             'server turned off' => ['server_off', 'FORBIDDEN: The MCP server is turned off'],
             'tool disabled' => ['tool_disabled', 'FORBIDDEN: The tool catalog_product_update is no longer available'],
             'admin deactivated' => ['admin_inactive', 'FORBIDDEN: The admin user who started this job is no longer active.'],
+            'admin locked' => ['admin_locked', 'FORBIDDEN: The admin user who started this job is locked.'],
             'role edited' => ['role_denied', 'FORBIDDEN: The admin role no longer permits catalog_product_update.'],
             'connection revoked' => ['token_revoked', 'FORBIDDEN: The connection that started this job was revoked.'],
         ];
@@ -1080,6 +1088,7 @@ class JobRunnerTest extends TestCase
                     'server_off' => $this->serverEnabled = false,
                     'tool_disabled' => $this->disabledToolList = self::TOOL,
                     'admin_inactive' => $this->adminActive = false,
+                    'admin_locked' => $this->adminLocked = true,
                     'role_denied' => $this->deniedResources = ['Vendor_Module::mcp_tool_catalog_product_update'],
                     'token_revoked' => $this->tokenRevoked = true,
                 };
