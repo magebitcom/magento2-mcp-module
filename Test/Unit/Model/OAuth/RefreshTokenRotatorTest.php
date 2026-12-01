@@ -23,6 +23,10 @@ use Magebit\Mcp\Model\Token;
 use Magebit\Mcp\Model\TokenRepository;
 use Magento\Framework\Exception\NoSuchEntityException;
 use PHPUnit\Framework\MockObject\MockObject;
+use Magebit\Mcp\Model\Auth\AdminUserLookup;
+use Magebit\Mcp\Model\OAuth\AdminAuthorizationDecision;
+use Magebit\Mcp\Model\OAuth\AdminAuthorizationGate;
+use Magento\User\Model\User;
 use PHPUnit\Framework\TestCase;
 
 class RefreshTokenRotatorTest extends TestCase
@@ -57,7 +61,9 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(ClientRepository::class),
             $this->createMock(AccessTokenIssuer::class),
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -95,7 +101,9 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(ClientRepository::class),
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -135,7 +143,9 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(ClientRepository::class),
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -185,7 +195,9 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(ClientRepository::class),
             $issuer,
             $logger,
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -236,7 +248,9 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(ClientRepository::class),
             $issuer,
             $logger,
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -274,6 +288,7 @@ class RefreshTokenRotatorTest extends TestCase
         $tokenRepo->expects(self::never())->method('revoke');
 
         $client = $this->createMock(Client::class);
+        $client->method('getAllowedTools')->willReturn(['*']);
         $clientRepo = $this->createMock(ClientRepository::class);
         $clientRepo->method('getById')->willReturn($client);
 
@@ -287,7 +302,9 @@ class RefreshTokenRotatorTest extends TestCase
             $clientRepo,
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -330,7 +347,9 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(ClientRepository::class),
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -370,6 +389,7 @@ class RefreshTokenRotatorTest extends TestCase
         $issuer->expects(self::never())->method('issue');
 
         $client = $this->createMock(Client::class);
+        $client->method('getAllowedTools')->willReturn(['*']);
         $clientRepo = $this->createMock(ClientRepository::class);
         $clientRepo->method('getById')->willReturn($client);
 
@@ -380,7 +400,9 @@ class RefreshTokenRotatorTest extends TestCase
             $clientRepo,
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -440,7 +462,9 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(ClientRepository::class),
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         $this->expectException(OAuthException::class);
@@ -485,7 +509,9 @@ class RefreshTokenRotatorTest extends TestCase
             $clientRepo,
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         try {
@@ -526,6 +552,7 @@ class RefreshTokenRotatorTest extends TestCase
 
         $client = $this->createMock(Client::class);
         $client->method('getName')->willReturn('Claude');
+        $client->method('getAllowedTools')->willReturnCallback(fn (): array => $this->clientCap);
 
         $clientRepo = $this->createMock(ClientRepository::class);
         $clientRepo->method('getById')->with(7)->willReturn($client);
@@ -552,7 +579,9 @@ class RefreshTokenRotatorTest extends TestCase
             $clientRepo,
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith(['catalog.product.list'])
+            $this->registryWith(['catalog.product.list']),
+            $this->adminLookup(),
+            $this->gate()
         );
 
         $pair = $rotator->rotate('presented', 7);
@@ -725,6 +754,7 @@ class RefreshTokenRotatorTest extends TestCase
 
         $client = $this->createMock(Client::class);
         $client->method('getName')->willReturn('Claude');
+        $client->method('getAllowedTools')->willReturnCallback(fn (): array => $this->clientCap);
         $clientRepo = $this->createMock(ClientRepository::class);
         $clientRepo->method('getById')->willReturn($client);
 
@@ -735,7 +765,9 @@ class RefreshTokenRotatorTest extends TestCase
             $clientRepo,
             $issuer,
             $this->createMock(LoggerInterface::class),
-            $this->registryWith($registered)
+            $this->registryWith($registered),
+            $this->adminLookup(),
+            $this->gate()
         );
     }
 
@@ -766,4 +798,93 @@ class RefreshTokenRotatorTest extends TestCase
         );
         return $registry;
     }
+
+    /**
+     * @var array<int, string> Tools the OAuth client may grant now; `*` is every tool.
+     */
+    private array $clientCap = ['*'];
+
+    private bool $gateAllows = true;
+
+    public function testRefreshNarrowsALiteralGrantToTheClientsCurrentCap(): void
+    {
+        $this->clientCap = ['catalog.product.list'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorForScopes(
+            ['catalog.product.list', 'sales.order.get'],
+            ['catalog.product.list', 'sales.order.get'],
+            $issuer
+        )->rotate('presented', 7);
+    }
+
+    public function testRefreshTurnsAWildcardGrantIntoTheClientsCurrentLiteralCap(): void
+    {
+        $this->clientCap = ['catalog.product.list', 'gone.tool.name'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorForScopes(null, ['catalog.product.list'], $issuer)->rotate('presented', 7);
+    }
+
+    public function testRefreshIsRefusedWhenTheClientNoLongerAllowsAnyGrantedTool(): void
+    {
+        $this->clientCap = ['sales.order.get'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::never())->method('revoke');
+
+        $this->expectException(OAuthException::class);
+        $this->rotatorForScopes(
+            ['catalog.product.list'],
+            ['catalog.product.list', 'sales.order.get'],
+            $issuer,
+            $refreshRepo
+        )->rotate('presented', 7);
+    }
+
+    public function testRefreshIsRefusedWhenTheClientNoLongerAllowsTheAdmin(): void
+    {
+        $this->gateAllows = false;
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::never())->method('revoke');
+
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('no longer allows this admin user');
+        $this->rotatorForScopes(['catalog.product.list'], ['catalog.product.list'], $issuer, $refreshRepo)
+            ->rotate('presented', 7);
+    }
+
+    /**
+     * @return AdminUserLookup
+     */
+    private function adminLookup(): AdminUserLookup
+    {
+        $lookup = $this->createMock(AdminUserLookup::class);
+        $lookup->method('getById')->willReturn($this->createMock(User::class));
+        return $lookup;
+    }
+
+    /**
+     * @return AdminAuthorizationGate Answers as $this->gateAllows says.
+     */
+    private function gate(): AdminAuthorizationGate
+    {
+        $gate = $this->createMock(AdminAuthorizationGate::class);
+        $gate->method('decide')->willReturnCallback(
+            fn (): AdminAuthorizationDecision => $this->gateAllows
+                ? AdminAuthorizationDecision::ALLOW
+                : AdminAuthorizationDecision::DENIED_NOT_WHITELISTED
+        );
+        return $gate;
+    }
+
 }

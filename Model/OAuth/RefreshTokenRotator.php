@@ -11,6 +11,7 @@ namespace Magebit\Mcp\Model\OAuth;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Exception\OAuthException;
+use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\TokenHasher;
 use Magebit\Mcp\Model\TokenRepository;
 use Magento\Framework\Exception\NoSuchEntityException;
@@ -34,6 +35,8 @@ class RefreshTokenRotator
      * @param AccessTokenIssuer $accessTokenIssuer
      * @param LoggerInterface $logger
      * @param ToolRegistryInterface $toolRegistry
+     * @param AdminUserLookup $adminUserLookup
+     * @param AdminAuthorizationGate $adminAuthorizationGate
      */
     public function __construct(
         private readonly TokenHasher $tokenHasher,
@@ -42,7 +45,9 @@ class RefreshTokenRotator
         private readonly ClientRepository $clientRepository,
         private readonly AccessTokenIssuer $accessTokenIssuer,
         private readonly LoggerInterface $logger,
-        private readonly ToolRegistryInterface $toolRegistry
+        private readonly ToolRegistryInterface $toolRegistry,
+        private readonly AdminUserLookup $adminUserLookup,
+        private readonly AdminAuthorizationGate $adminAuthorizationGate
     ) {
     }
 
@@ -108,8 +113,13 @@ class RefreshTokenRotator
             throw new OAuthException('invalid_client', 'Client no longer exists.', 401);
         }
 
-        // Resolved before anything is revoked, so a refused refresh leaves the pair untouched.
-        $toolNames = $this->replayableToolNames($oldAccessToken->getScopes());
+        // Resolved before anything is revoked, so a refused refresh leaves the pair untouched. The client's current
+        // limits apply on every refresh: its admin gate, and its tool cap, which narrows the grant and never widens it.
+        $this->assertClientStillAllowsAdmin($client, $oldAccessToken->getAdminUserId());
+        $toolNames = $this->withinClientCap(
+            $this->replayableToolNames($oldAccessToken->getScopes()),
+            $client->getAllowedTools()
+        );
 
         // CAS revoke. Lost race → another caller already rotated this refresh: the row they
         // minted is downstream, so revoke the chain and signal §6.1 reuse to the caller.
@@ -162,6 +172,53 @@ class RefreshTokenRotator
             throw new OAuthException(
                 'invalid_grant',
                 'None of the tools this connection was granted exist any more; re-authorise the connection.'
+            );
+        }
+        return $kept;
+    }
+
+    /**
+     * @param Client $client
+     * @param int $adminUserId
+     * @return void
+     * @throws OAuthException
+     */
+    private function assertClientStillAllowsAdmin(Client $client, int $adminUserId): void
+    {
+        try {
+            $admin = $this->adminUserLookup->getById($adminUserId);
+        } catch (NoSuchEntityException) {
+            throw new OAuthException('invalid_grant', 'The admin user of this connection no longer exists.');
+        }
+        if (!$this->adminAuthorizationGate->decide($client, $admin)->isAllowed()) {
+            throw new OAuthException(
+                'invalid_grant',
+                'The client no longer allows this admin user; re-authorise the connection.'
+            );
+        }
+    }
+
+    /**
+     * The grant narrowed to what the client may grant now. A wildcard cap leaves it as it is; a literal cap turns a
+     * wildcard grant into the cap's registered tools and cuts a literal grant to the tools in both.
+     *
+     * @param array<int, string>|null $toolNames
+     * @param array<int, string> $clientCap
+     * @return array<int, string>|null
+     * @throws OAuthException When nothing is left.
+     */
+    private function withinClientCap(?array $toolNames, array $clientCap): ?array
+    {
+        if (ToolGrantResolver::isWildcard($clientCap)) {
+            return $toolNames;
+        }
+        $kept = $toolNames === null
+            ? array_values(array_filter($clientCap, fn (string $name): bool => $this->toolRegistry->has($name)))
+            : array_values(array_intersect($toolNames, $clientCap));
+        if ($kept === []) {
+            throw new OAuthException(
+                'invalid_grant',
+                'The client no longer allows any tool this connection was granted; re-authorise the connection.'
             );
         }
         return $kept;
