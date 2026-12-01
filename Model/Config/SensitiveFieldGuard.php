@@ -35,6 +35,12 @@ class SensitiveFieldGuard
         'encrypted',
         'signature',
         'webhook_secret',
+        'token',
+        'license',
+        'credential',
+        'pwd',
+        'bearer',
+        'integration_key',
     ];
 
     private const SENSITIVE_FIELD_TYPES = ['password', 'obscure'];
@@ -131,6 +137,10 @@ class SensitiveFieldGuard
                 return true;
             }
         }
-        return false;
+        // `key` names a credential only as the whole last segment or its suffix (`signing_key`), not inside a
+        // word (`keyword_search`).
+        $segments = explode('/', trim($needle, '/'));
+        $last = end($segments);
+        return $last === 'key' || str_ends_with($last, '_key');
     }
 }
