@@ -156,7 +156,8 @@ class AuditLoggerTest extends TestCase
             self::assertSame('section/group/field_' . $i, $entry['key']);
             self::assertTrue($entry['detail']['value']['__truncated__']);
             self::assertSame(500, $entry['detail']['value']['original_bytes']);
-            self::assertStringStartsWith($entry['detail']['value']['head'], $summary['items'][$i]['detail']['value']);
+            $head = (string) $entry['detail']['value']['head'];
+            self::assertSame(substr((string) $summary['items'][$i]['detail']['value'], 0, strlen($head)), $head);
         }
     }
 
@@ -186,7 +187,7 @@ class AuditLoggerTest extends TestCase
 
         self::assertIsArray($decoded);
         self::assertCount(4, $decoded['items']);
-        self::assertSame('refused/path/x', $decoded['items'][0]['detail']['path']['head'] ?? $decoded['items'][0]['detail']['path']);
+        self::assertSame('refused/path/x', $decoded['items'][0]['detail']['path']);
         self::assertTrue($decoded['items'][0]['detail']['value']['__truncated__']);
         self::assertSame(array_slice($items, 1), array_slice($decoded['items'], 1));
     }
@@ -199,7 +200,11 @@ class AuditLoggerTest extends TestCase
                 'index' => $i,
                 'key' => 'design/footer/field_' . $i,
                 'status' => 'ok',
-                'detail' => ['path' => 'design/footer/field_' . $i, 'previous' => str_repeat('p', 1000), 'value' => str_repeat('n', 4000)],
+                'detail' => [
+                    'path' => 'design/footer/field_' . $i,
+                    'previous' => str_repeat('p', 1000),
+                    'value' => str_repeat('n', 4000),
+                ],
             ];
         }
         $decoded = json_decode($this->writeAndCaptureSummary(['items' => $items]), true);
@@ -220,7 +225,11 @@ class AuditLoggerTest extends TestCase
                 'index' => $i,
                 'key' => 'design/footer/field_' . $i,
                 'status' => 'ok',
-                'detail' => ['path' => 'design/footer/field_' . $i, 'previous' => str_repeat('p', 2048), 'value' => str_repeat('n', 2048)],
+                'detail' => [
+                    'path' => 'design/footer/field_' . $i,
+                    'previous' => str_repeat('p', 2048),
+                    'value' => str_repeat('n', 2048),
+                ],
             ];
         }
         $encoded = $this->writeAndCaptureSummary(['items' => $items]);

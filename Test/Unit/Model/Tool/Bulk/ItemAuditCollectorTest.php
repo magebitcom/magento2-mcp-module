@@ -85,10 +85,12 @@ class ItemAuditCollectorTest extends TestCase
         $collector = new ItemAuditCollector();
         $collector->begin();
         for ($i = 0; $i < 6; $i++) {
-            $collector->add($i, 'refused/path/' . $i, 'error', ['path' => 'refused/path/' . $i, 'value' => str_repeat('x', 40000)]);
+            $path = 'refused/path/' . $i;
+            $collector->add($i, $path, 'error', ['path' => $path, 'value' => str_repeat('x', 40000)]);
         }
         for ($i = 6; $i < 9; $i++) {
-            $collector->add($i, 'web/applied/' . $i, 'ok', ['path' => 'web/applied/' . $i, 'previous' => 'old', 'value' => 'new']);
+            $path = 'web/applied/' . $i;
+            $collector->add($i, $path, 'ok', ['path' => $path, 'previous' => 'old', 'value' => 'new']);
         }
 
         $items = $collector->toSummary()['items'] ?? [];
@@ -104,14 +106,17 @@ class ItemAuditCollectorTest extends TestCase
     {
         $collector = new ItemAuditCollector(2000);
         $collector->begin();
-        $collector->add(0, 'web/a/b', 'ok', ['path' => 'web/a/b', 'previous' => 'old', 'value' => str_repeat('v', 5000)]);
+        $detail = ['path' => 'web/a/b', 'previous' => 'old', 'value' => str_repeat('v', 5000)];
+        $collector->add(0, 'web/a/b', 'ok', $detail);
 
         $items = $collector->toSummary()['items'] ?? [];
         self::assertCount(1, $items);
         self::assertSame('web/a/b', $items[0]['detail']['path']);
         self::assertSame('old', $items[0]['detail']['previous']);
-        self::assertTrue($items[0]['detail']['value']['__truncated__'] ?? false);
-        self::assertSame(5000, $items[0]['detail']['value']['original_bytes'] ?? null);
+        $value = $items[0]['detail']['value'];
+        self::assertIsArray($value);
+        self::assertTrue($value['__truncated__'] ?? false);
+        self::assertSame(5000, $value['original_bytes'] ?? null);
         // The bound counts each kept entry plus one separator byte.
         self::assertLessThanOrEqual(2000, strlen((string) json_encode($items[0], JSON_UNESCAPED_SLASHES)) + 1);
     }

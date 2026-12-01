@@ -125,7 +125,8 @@ class ItemAuditCollector
      */
     private function evictUnappliedFor(int $size): void
     {
-        for ($i = count($this->entries) - 1; $i >= 0 && !$this->fits($size); $i--) {
+        $last = count($this->entries) - 1;
+        for ($i = $last; $i >= 0 && !$this->fits($size); $i--) {
             if ($this->trimmer->isApplied($this->entries[$i])) {
                 continue;
             }

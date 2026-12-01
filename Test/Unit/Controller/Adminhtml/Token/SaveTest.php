@@ -216,7 +216,9 @@ class SaveTest extends TestCase
         ]);
         $admin = $this->primeAdmin(9);
         $this->ownerGuard->expects($this->once())->method('assertMayIssueFor')->with($admin)
-            ->willThrowException(new LocalizedException(__('Your role allows creating connections only for your own admin user.')));
+            ->willThrowException(
+                new LocalizedException(__('Your role allows creating connections only for your own admin user.'))
+            );
 
         $this->messageManager->expects($this->once())
             ->method('addErrorMessage')

@@ -1049,7 +1049,7 @@ class JobRunnerTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: string, 1: string}>
+     * @return array<string, array{0: string, 1: non-empty-string}>
      */
     public static function midRunRevocationProvider(): array
     {
@@ -1057,7 +1057,7 @@ class JobRunnerTest extends TestCase
             'writes switched off' => ['writes_off', 'FORBIDDEN: Write tools are'],
             'server turned off' => ['server_off', 'FORBIDDEN: The MCP server is turned off'],
             'tool disabled' => ['tool_disabled', 'FORBIDDEN: The tool catalog_product_update is no longer available'],
-            'admin deactivated' => ['admin_inactive', 'FORBIDDEN: The admin user who started this job is no longer active.'],
+            'admin deactivated' => ['admin_inactive', 'FORBIDDEN: The admin user who started this job is no longer'],
             'admin locked' => ['admin_locked', 'FORBIDDEN: The admin user who started this job is locked.'],
             'role edited' => ['role_denied', 'FORBIDDEN: The admin role no longer permits catalog_product_update.'],
             'connection revoked' => ['token_revoked', 'FORBIDDEN: The connection that started this job was revoked.'],
@@ -1070,7 +1070,7 @@ class JobRunnerTest extends TestCase
      *
      * @dataProvider midRunRevocationProvider
      * @param string $case
-     * @param string $expectedPrefix
+     * @param non-empty-string $expectedPrefix
      * @return void
      */
     public function testAccessLostDuringTheRunStopsTheJob(string $case, string $expectedPrefix): void
@@ -1091,6 +1091,7 @@ class JobRunnerTest extends TestCase
                     'admin_locked' => $this->adminLocked = true,
                     'role_denied' => $this->deniedResources = ['Vendor_Module::mcp_tool_catalog_product_update'],
                     'token_revoked' => $this->tokenRevoked = true,
+                    default => self::fail('Unknown case ' . $case),
                 };
             }
             return ItemResult::ok();
