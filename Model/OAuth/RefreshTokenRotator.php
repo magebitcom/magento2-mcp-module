@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Magebit\Mcp\Model\OAuth;
 
 use Magebit\Mcp\Api\LoggerInterface;
+use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Exception\OAuthException;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\TokenHasher;
@@ -35,6 +36,7 @@ class RefreshTokenRotator
      * @param LoggerInterface $logger
      * @param AdminUserLookup $adminUserLookup
      * @param AdminAuthorizationGate $adminAuthorizationGate
+     * @param ToolRegistryInterface $toolRegistry
      */
     public function __construct(
         private readonly TokenHasher $tokenHasher,
@@ -44,7 +46,8 @@ class RefreshTokenRotator
         private readonly AccessTokenIssuer $accessTokenIssuer,
         private readonly LoggerInterface $logger,
         private readonly AdminUserLookup $adminUserLookup,
-        private readonly AdminAuthorizationGate $adminAuthorizationGate
+        private readonly AdminAuthorizationGate $adminAuthorizationGate,
+        private readonly ToolRegistryInterface $toolRegistry
     ) {
     }
 
@@ -167,7 +170,7 @@ class RefreshTokenRotator
 
     /**
      * The grant narrowed to what the client may grant now. A wildcard cap leaves it as it is; a literal cap turns a
-     * wildcard grant into the cap and cuts a literal grant to the tools in both.
+     * wildcard grant into the cap's registered tools and cuts a literal grant to the tools in both.
      *
      * @param array<int, string>|null $toolNames
      * @param array<int, string> $clientCap
@@ -179,7 +182,9 @@ class RefreshTokenRotator
         if (ToolGrantResolver::isWildcard($clientCap)) {
             return $toolNames;
         }
-        $kept = array_values($toolNames === null ? $clientCap : array_intersect($toolNames, $clientCap));
+        $kept = $toolNames === null
+            ? array_values(array_filter($clientCap, fn (string $name): bool => $this->toolRegistry->has($name)))
+            : array_values(array_intersect($toolNames, $clientCap));
         if ($kept === []) {
             throw new OAuthException(
                 'invalid_grant',

@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Magebit\Mcp\Test\Unit\Model\OAuth;
 
 use Magebit\Mcp\Api\LoggerInterface;
+use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Exception\OAuthException;
 use Magebit\Mcp\Model\Auth\TokenHasher;
 use Magebit\Mcp\Model\OAuth\AccessTokenIssuer;
@@ -47,7 +48,8 @@ class RefreshTokenRotatorTest extends TestCase
             $this->createMock(AccessTokenIssuer::class),
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -86,7 +88,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -127,7 +130,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -178,7 +182,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $logger,
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -230,7 +235,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $logger,
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -283,7 +289,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -327,7 +334,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -376,7 +384,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -429,7 +438,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         $this->expectException(OAuthException::class);
@@ -483,7 +493,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         $this->expectException(OAuthException::class);
@@ -529,7 +540,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         try {
@@ -598,7 +610,8 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
 
         $pair = $rotator->rotate('presented', 7);
@@ -632,6 +645,16 @@ class RefreshTokenRotatorTest extends TestCase
             ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33)
             ->willReturn($this->issuedPair());
 
+        $this->rotatorFor(null, $issuer)->rotate('presented', 7);
+    }
+
+    public function testRefreshIsRefusedWhenAWildcardGrantMeetsACapOfUnregisteredTools(): void
+    {
+        $this->clientCap = ['gone.tool.name'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+
+        $this->expectException(OAuthException::class);
         $this->rotatorFor(null, $issuer)->rotate('presented', 7);
     }
 
@@ -703,8 +726,21 @@ class RefreshTokenRotatorTest extends TestCase
             $issuer,
             $this->createMock(LoggerInterface::class),
             $this->adminLookup(),
-            $this->gate()
+            $this->gate(),
+            $this->registry()
         );
+    }
+
+    /**
+     * @return ToolRegistryInterface Knows the tool names these tests grant.
+     */
+    private function registry(): ToolRegistryInterface
+    {
+        $registry = $this->createMock(ToolRegistryInterface::class);
+        $registry->method('has')->willReturnCallback(
+            static fn (string $name): bool => in_array($name, ['catalog.product.list', 'sales.order.get'], true)
+        );
+        return $registry;
     }
 
     /**
