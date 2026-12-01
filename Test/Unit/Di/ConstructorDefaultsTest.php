@@ -25,9 +25,10 @@ class ConstructorDefaultsTest extends TestCase
     {
         $root = dirname(__DIR__, 3);
         $offenders = [];
-        $dirs = ['Model', 'Controller', 'Console', 'Block', 'Helper', 'Plugin', 'Tool', 'Ui', 'Cron', 'Prompt'];
-        foreach ($dirs as $dir) {
-            if (!is_dir($root . '/' . $dir)) {
+        // Every top-level PHP directory the compiler scans; tests, docs, configuration and templates hold no classes.
+        $skipped = ['Test', 'dev', 'docs', 'etc', 'view', 'i18n'];
+        foreach (scandir($root) ?: [] as $dir) {
+            if ($dir[0] === '.' || in_array($dir, $skipped, true) || !is_dir($root . '/' . $dir)) {
                 continue;
             }
             $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $dir));
