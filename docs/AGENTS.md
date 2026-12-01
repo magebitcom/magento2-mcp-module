@@ -285,6 +285,8 @@ If you minted a token or client only to test the install, remove it:
 
 ```bash
 bin/magento magebit:mcp:token:revoke <id>          # keeps the audit trail
+bin/magento magebit:mcp:job:list --state=running  # background jobs of every admin
+bin/magento magebit:mcp:job:cancel --all-open      # stop them without an MCP client
 bin/magento magebit:mcp:token:delete <id>          # removes the row
 
 bin/magento magebit:mcp:oauth:client:set-status <id> --disabled

@@ -612,6 +612,43 @@ class JobRepository
     }
 
     /**
+     * Newest jobs first, for operators (`magebit:mcp:job:list`), optionally of one state and one admin user.
+     *
+     * @param string|null $state
+     * @param int|null $adminUserId
+     * @param int $limit
+     * @return list<JobInterface>
+     */
+    public function listRecent(?string $state, ?int $adminUserId, int $limit): array
+    {
+        $connection = $this->connection();
+        $select = $connection->select()->from($this->resource->getMainTable(), self::LIST_COLUMNS);
+        if ($state !== null) {
+            $select->where('state = ?', $state);
+        }
+        if ($adminUserId !== null) {
+            $select->where('admin_user_id = ?', $adminUserId);
+        }
+        $select->order(['created_at DESC', 'entity_id DESC'])->limit(max(1, $limit));
+        return $this->hydrate($connection->fetchAll($select));
+    }
+
+    /**
+     * Every queued or running job, for an operator cancelling all of them (`magebit:mcp:job:cancel --all-open`).
+     *
+     * @return list<JobInterface>
+     */
+    public function listOpen(): array
+    {
+        $connection = $this->connection();
+        $select = $connection->select()
+            ->from($this->resource->getMainTable(), self::LIST_COLUMNS)
+            ->where('state IN (?)', [JobInterface::STATE_QUEUED, JobInterface::STATE_RUNNING])
+            ->order('entity_id ASC');
+        return $this->hydrate($connection->fetchAll($select));
+    }
+
+    /**
      * @param int $adminUserId
      * @param string|null $state
      * @param string|null $toolName

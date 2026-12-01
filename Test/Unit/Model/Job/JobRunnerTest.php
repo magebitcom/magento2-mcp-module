@@ -1042,6 +1042,61 @@ class JobRunnerTest extends TestCase
     }
 
     /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function midRunRevocationProvider(): array
+    {
+        return [
+            'writes switched off' => ['writes_off', 'FORBIDDEN: Write tools are'],
+            'server turned off' => ['server_off', 'FORBIDDEN: The MCP server is turned off'],
+            'tool disabled' => ['tool_disabled', 'FORBIDDEN: The tool catalog_product_update is no longer available'],
+            'admin deactivated' => ['admin_inactive', 'FORBIDDEN: The admin user who started this job is no longer active.'],
+            'role edited' => ['role_denied', 'FORBIDDEN: The admin role no longer permits catalog_product_update.'],
+            'connection revoked' => ['token_revoked', 'FORBIDDEN: The connection that started this job was revoked.'],
+        ];
+    }
+
+    /**
+     * What is checked when a worker claims a job is checked again while it runs: at the latest after
+     * JobRunner::RECHECK_EVERY_ITEMS items, the run stops, the job fails with the reason, and the rest is left.
+     *
+     * @dataProvider midRunRevocationProvider
+     * @param string $case
+     * @param string $expectedPrefix
+     * @return void
+     */
+    public function testAccessLostDuringTheRunStopsTheJob(string $case, string $expectedPrefix): void
+    {
+        $items = [];
+        for ($i = 0; $i < 40; $i++) {
+            $items[] = ['sku' => 'S' . $i];
+        }
+        $this->givenJob(['items' => $items]);
+        $processed = 0;
+        $this->tool->method('processItem')->willReturnCallback(function () use (&$processed, $case): ItemResult {
+            if (++$processed === 3) {
+                match ($case) {
+                    'writes_off' => $this->storeAllowsWrites = false,
+                    'server_off' => $this->serverEnabled = false,
+                    'tool_disabled' => $this->disabledToolList = self::TOOL,
+                    'admin_inactive' => $this->adminActive = false,
+                    'role_denied' => $this->deniedResources = ['Vendor_Module::mcp_tool_catalog_product_update'],
+                    'token_revoked' => $this->tokenRevoked = true,
+                };
+            }
+            return ItemResult::ok();
+        });
+        $this->jobs->expects(self::never())->method('markRemainingCancelled');
+
+        $this->runner()->process(self::JOB_ID);
+
+        self::assertCount(1, $this->finished);
+        self::assertSame(JobInterface::STATE_FAILED, $this->finished[0][0]);
+        self::assertStringStartsWith($expectedPrefix, (string) $this->finished[0][1]);
+        self::assertLessThanOrEqual(3 + JobRunner::RECHECK_EVERY_ITEMS, $processed);
+    }
+
+    /**
      * Review M1: the server off switch and the OAuth client's state are re-checked when the job is claimed.
      *
      * @dataProvider killSwitchMessageProvider

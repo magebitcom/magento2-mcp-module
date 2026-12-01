@@ -32,7 +32,9 @@ use Throwable;
 /**
  * Queue consumer handler for `magebit.mcp.job.run` (consumer `magebit_mcp_job_runner`); the message is a job id.
  *
- * Steps: claim, re-check access, snapshot, run the items from `next_index`, finish, audit. Only the worker that
+ * Steps: claim, re-check access, snapshot, run the items from `next_index` (checking access again at least every
+ * {@see self::RECHECK_EVERY_ITEMS} items or {@see self::RECHECK_EVERY_SECONDS} s; a refusal fails the job with its
+ * reason and leaves the rest for a resume), finish, audit. Only the worker that
  * wins the claim does anything, so duplicate and redelivered messages are harmless. Each item runs at most once:
  * an in-flight marker is written before it runs ({@see JobRepository::markItemRunning()}), and an item whose
  * worker stopped mid-item is reported `INTERRUPTED` instead of being run again. After the claim nothing is
@@ -43,9 +45,20 @@ class JobRunner
 {
     public const AUDIT_METHOD = 'job';
 
+    /**
+     * While a job runs, what was checked when it was claimed ({@see JobAccessGuard}) is checked again after at most
+     * this many items, or {@see self::RECHECK_EVERY_SECONDS}, whichever comes first. A change (writes or the server
+     * switched off, the tool disabled, the admin, role, client or connection revoked) therefore stops the run within
+     * that many items.
+     */
+    public const RECHECK_EVERY_ITEMS = 10;
+
+    public const RECHECK_EVERY_SECONDS = 1.0;
+
     private const MESSAGE_UNEXPECTED = 'The job stopped unexpectedly; see the store log.';
     private const MESSAGE_UNREADABLE_INPUT = 'The stored input of this job could not be read.';
     private const MESSAGE_SNAPSHOT_UNEXPECTED = 'the snapshot could not be taken; see the store log.';
+    private const MESSAGE_RECHECK_UNEXPECTED = 'Stopped: access could not be checked again; see the store log.';
 
     /**
      * @param JobRepository $jobs
@@ -228,8 +241,12 @@ class JobRunner
         $cancelled = false;
         /** @var Throwable|null $recordError */
         $recordError = null;
+        /** @var string|null $accessLost */
+        $accessLost = null;
         $firstCheck = true;
         $nextIndex = $job->getNextIndex();
+        $itemsSinceAccessCheck = 0;
+        $lastAccessCheck = microtime(true);
 
         try {
             // The in-flight marker. A throw stops the run before the item; the executor raises it after afterBatch.
@@ -268,7 +285,18 @@ class JobRunner
                         $recordError = $e;
                     }
                 },
-                function () use ($jobId, $runId, &$lost, &$cancelled, &$recordError, &$firstCheck): bool {
+                function () use (
+                    $jobId,
+                    $runId,
+                    $job,
+                    &$lost,
+                    &$cancelled,
+                    &$recordError,
+                    &$firstCheck,
+                    &$accessLost,
+                    &$itemsSinceAccessCheck,
+                    &$lastAccessCheck
+                ): bool {
                     if ($lost || $recordError !== null) {
                         return true;
                     }
@@ -283,6 +311,14 @@ class JobRunner
                     if ($this->jobs->isCancelRequested($jobId)) {
                         $cancelled = true;
                         return true;
+                    }
+                    if (++$itemsSinceAccessCheck >= self::RECHECK_EVERY_ITEMS
+                        || microtime(true) - $lastAccessCheck >= self::RECHECK_EVERY_SECONDS
+                    ) {
+                        $itemsSinceAccessCheck = 0;
+                        $lastAccessCheck = microtime(true);
+                        $accessLost = $this->accessLostReason($jobId, $job);
+                        return $accessLost !== null;
                     }
                     return false;
                 },
@@ -324,6 +360,11 @@ class JobRunner
             $this->warnLost($jobId, $nextIndex);
             return;
         }
+        if ($accessLost !== null) {
+            // The items not yet run stay as they are, so the job can be resumed once access is back.
+            $this->finishJob($jobId, $runId, JobInterface::STATE_FAILED, $accessLost);
+            return;
+        }
         if (!$cancelled) {
             $this->finishJob($jobId, $runId, JobInterface::STATE_COMPLETED, $notice);
             return;
@@ -334,6 +375,27 @@ class JobRunner
                 $nextIndex,
                 $this->itemKeys->fromItems($items, $nextIndex, $tool->getItemKeyField())
             );
+        }
+    }
+
+    /**
+     * The claim-time access check run again mid-run, with fresh configuration and a rebuilt ACL; null while it
+     * still holds. Fails closed: a check that cannot be made stops the run.
+     *
+     * @param string $jobId
+     * @param JobInterface $job
+     * @return string|null The reason to store on the failed job.
+     */
+    private function accessLostReason(string $jobId, JobInterface $job): ?string
+    {
+        try {
+            $this->accessGuard->authorize($job);
+            return null;
+        } catch (ForbiddenException $e) {
+            return 'FORBIDDEN: ' . $e->getMessage();
+        } catch (Throwable $e) {
+            $this->logger->error('MCP job access re-check failed.', ['job_id' => $jobId, 'exception' => $e]);
+            return self::MESSAGE_RECHECK_UNEXPECTED;
         }
     }
 

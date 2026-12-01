@@ -291,6 +291,12 @@
                 <item name="magebit_mcp_oauth_client_delete" xsi:type="object">
                     Magebit\Mcp\Console\Command\OAuthClientDeleteCommand
                 </item>
+                <item name="magebit_mcp_job_list" xsi:type="object">
+                    Magebit\Mcp\Console\Command\JobListCommand
+                </item>
+                <item name="magebit_mcp_job_cancel" xsi:type="object">
+                    Magebit\Mcp\Console\Command\JobCancelCommand
+                </item>
             </argument>
         </arguments>
     </type>
