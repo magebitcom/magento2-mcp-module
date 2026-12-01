@@ -46,7 +46,7 @@ class AuditLogger
         private readonly DateTime $dateTime,
         private readonly PiiRedactor $redactor,
         private readonly LoggerInterface $logger,
-        private readonly ItemDetailTrimmer $trimmer = new ItemDetailTrimmer()
+        private readonly ItemDetailTrimmer $trimmer
     ) {
     }
 

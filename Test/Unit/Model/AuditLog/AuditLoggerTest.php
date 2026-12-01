@@ -12,6 +12,7 @@ use Magebit\Mcp\Api\Data\AuditEntryInterface;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Model\AuditLog\AuditContext;
 use Magebit\Mcp\Model\AuditLog\AuditLogger;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\AuditLog\PiiRedactor;
 use Magebit\Mcp\Model\AuditLog\Strategy\FingerprintStrategy;
 use Magebit\Mcp\Model\AuditLog\TextRedactor;
@@ -56,7 +57,8 @@ class AuditLoggerTest extends TestCase
             $this->resourceConnection,
             $this->dateTime,
             $this->redactor,
-            $this->logger
+            $this->logger,
+            new ItemDetailTrimmer()
         );
     }
 
@@ -95,7 +97,13 @@ class AuditLoggerTest extends TestCase
         );
         $realRedactor = new PiiRedactor($deploymentConfig, [], $textRedactor);
 
-        $auditLogger = new AuditLogger($this->resourceConnection, $this->dateTime, $realRedactor, $this->logger);
+        $auditLogger = new AuditLogger(
+            $this->resourceConnection,
+            $this->dateTime,
+            $realRedactor,
+            $this->logger,
+            new ItemDetailTrimmer()
+        );
 
         $capturedRow = null;
         $this->connection->expects(self::once())->method('insert')
@@ -434,7 +442,13 @@ class AuditLoggerTest extends TestCase
             [],
             new TextRedactor(new FingerprintStrategy($deploymentConfig), $this->logger, ['EMAIL'])
         );
-        $auditLogger = new AuditLogger($this->resourceConnection, $this->dateTime, $realRedactor, $this->logger);
+        $auditLogger = new AuditLogger(
+            $this->resourceConnection,
+            $this->dateTime,
+            $realRedactor,
+            $this->logger,
+            new ItemDetailTrimmer()
+        );
         $row = null;
         $this->connection->method('insert')->willReturnCallback(
             static function (string $table, array $data) use (&$row): int {

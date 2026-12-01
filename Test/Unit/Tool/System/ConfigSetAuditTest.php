@@ -15,6 +15,7 @@ use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Model\Acl\AclChecker;
 use Magebit\Mcp\Model\AuditLog\AuditContext;
 use Magebit\Mcp\Model\AuditLog\AuditLogger;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\AuditLog\PiiRedactor;
 use Magebit\Mcp\Model\AuditLog\Strategy\FingerprintStrategy;
 use Magebit\Mcp\Model\AuditLog\TextRedactor;
@@ -211,7 +212,13 @@ class ConfigSetAuditTest extends TestCase
         $resource = $this->createMock(ResourceConnection::class);
         $resource->method('getConnection')->willReturn($connection);
         $resource->method('getTableName')->willReturnArgument(0);
-        $auditLogger = new AuditLogger($resource, $this->createMock(DateTime::class), $redactor, $logger);
+        $auditLogger = new AuditLogger(
+            $resource,
+            $this->createMock(DateTime::class),
+            $redactor,
+            $logger,
+            new ItemDetailTrimmer()
+        );
 
         $context = new AuditContext();
         $context->method = 'tools/call';

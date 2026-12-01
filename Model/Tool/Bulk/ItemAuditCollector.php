@@ -41,14 +41,17 @@ class ItemAuditCollector
 
     private bool $full = false;
 
+    private readonly ItemDetailTrimmer $trimmer;
+
     /**
      * @param int $maxBytes
-     * @param ItemDetailTrimmer $trimmer
+     * @param ItemDetailTrimmer|null $trimmer The collector is created with `new`; a null default keeps it compilable.
      */
     public function __construct(
         private readonly int $maxBytes = self::DEFAULT_MAX_BYTES,
-        private readonly ItemDetailTrimmer $trimmer = new ItemDetailTrimmer()
+        ?ItemDetailTrimmer $trimmer = null
     ) {
+        $this->trimmer = $trimmer ?? new ItemDetailTrimmer();
     }
 
     /**
