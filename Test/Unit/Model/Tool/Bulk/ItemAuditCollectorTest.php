@@ -80,6 +80,42 @@ class ItemAuditCollectorTest extends TestCase
         self::assertLessThanOrEqual(200, strlen((string) json_encode($summary['items'])));
     }
 
+    public function testRefusedEntriesCannotCrowdOutAppliedOnes(): void
+    {
+        $collector = new ItemAuditCollector();
+        $collector->begin();
+        for ($i = 0; $i < 6; $i++) {
+            $collector->add($i, 'refused/path/' . $i, 'error', ['path' => 'refused/path/' . $i, 'value' => str_repeat('x', 40000)]);
+        }
+        for ($i = 6; $i < 9; $i++) {
+            $collector->add($i, 'web/applied/' . $i, 'ok', ['path' => 'web/applied/' . $i, 'previous' => 'old', 'value' => 'new']);
+        }
+
+        $items = $collector->toSummary()['items'] ?? [];
+        $applied = array_values(array_filter($items, static fn (array $e): bool => $e['status'] === 'ok'));
+        self::assertSame([6, 7, 8], array_column($applied, 'index'));
+        foreach ($applied as $entry) {
+            self::assertSame('old', $entry['detail']['previous']);
+            self::assertSame('new', $entry['detail']['value']);
+        }
+    }
+
+    public function testAnOversizedAppliedEntryIsKeptWithItsValuesCut(): void
+    {
+        $collector = new ItemAuditCollector(2000);
+        $collector->begin();
+        $collector->add(0, 'web/a/b', 'ok', ['path' => 'web/a/b', 'previous' => 'old', 'value' => str_repeat('v', 5000)]);
+
+        $items = $collector->toSummary()['items'] ?? [];
+        self::assertCount(1, $items);
+        self::assertSame('web/a/b', $items[0]['detail']['path']);
+        self::assertSame('old', $items[0]['detail']['previous']);
+        self::assertTrue($items[0]['detail']['value']['__truncated__'] ?? false);
+        self::assertSame(5000, $items[0]['detail']['value']['original_bytes'] ?? null);
+        // The bound counts each kept entry plus one separator byte.
+        self::assertLessThanOrEqual(2000, strlen((string) json_encode($items[0], JSON_UNESCAPED_SLASHES)) + 1);
+    }
+
     /**
      * The default bound leaves headroom over the audit budget, since redaction can shrink entries before the logger
      * fits the summary.

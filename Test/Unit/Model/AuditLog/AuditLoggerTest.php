@@ -137,33 +137,102 @@ class AuditLoggerTest extends TestCase
     }
 
     /**
-     * Over budget: whole leading entries are kept, the rest are counted in `items_truncated`, and the JSON stays valid.
+     * Over budget: every entry is kept and its long values are cut to the same length, marked as truncated.
      *
      * @return void
      */
-    public function testOverBudgetItemsKeepWholeLeadingEntriesAndCountTheRest(): void
+    public function testOverBudgetItemsAreAllKeptWithTheirValuesCut(): void
     {
         $summary = ['total' => 100, 'ok' => 100, 'items' => $this->entries(100, 500)];
         $encoded = $this->writeAndCaptureSummary($summary);
 
         self::assertLessThanOrEqual(AuditLogger::SUMMARY_BUDGET_BYTES, strlen($encoded));
-        self::assertStringNotContainsString('__truncated__', $encoded);
         $decoded = json_decode($encoded, true);
         self::assertIsArray($decoded);
         self::assertSame(100, $decoded['total']);
-        self::assertIsArray($decoded['items']);
-        $kept = count($decoded['items']);
-        self::assertGreaterThan(50, $kept);
-        self::assertSame(array_slice($summary['items'], 0, $kept), $decoded['items']);
-        self::assertSame(100 - $kept, $decoded['items_truncated']);
-        // Greedy: one more entry would not have fitted.
-        $oneMore = $decoded;
-        $oneMore['items'][] = $summary['items'][$kept];
-        $oneMore['items_truncated'] = 100 - $kept - 1;
-        self::assertGreaterThan(
-            AuditLogger::SUMMARY_BUDGET_BYTES,
-            strlen((string) json_encode($oneMore, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
-        );
+        self::assertArrayNotHasKey('items_truncated', $decoded);
+        self::assertSame(range(0, 99), array_column($decoded['items'], 'index'));
+        foreach ($decoded['items'] as $i => $entry) {
+            self::assertSame('section/group/field_' . $i, $entry['key']);
+            self::assertTrue($entry['detail']['value']['__truncated__']);
+            self::assertSame(500, $entry['detail']['value']['original_bytes']);
+            self::assertStringStartsWith($entry['detail']['value']['head'], $summary['items'][$i]['detail']['value']);
+        }
+    }
+
+    public function testAnOversizedRefusedItemDoesNotHideAppliedItems(): void
+    {
+        $items = [[
+            'index' => 0,
+            'key' => 'refused/path/x',
+            'status' => 'error',
+            'detail' => ['path' => 'refused/path/x', 'value' => str_repeat('x', 40000)],
+        ]];
+        for ($i = 1; $i <= 3; $i++) {
+            $items[] = [
+                'index' => $i,
+                'key' => 'web/unsecure/field_' . $i,
+                'status' => 'ok',
+                'detail' => [
+                    'path' => 'web/unsecure/field_' . $i,
+                    'scope' => 'default',
+                    'scope_code' => null,
+                    'previous' => 'old ' . $i,
+                    'value' => 'new ' . $i,
+                ],
+            ];
+        }
+        $decoded = json_decode($this->writeAndCaptureSummary(['total' => 4, 'items' => $items]), true);
+
+        self::assertIsArray($decoded);
+        self::assertCount(4, $decoded['items']);
+        self::assertSame('refused/path/x', $decoded['items'][0]['detail']['path']['head'] ?? $decoded['items'][0]['detail']['path']);
+        self::assertTrue($decoded['items'][0]['detail']['value']['__truncated__']);
+        self::assertSame(array_slice($items, 1), array_slice($decoded['items'], 1));
+    }
+
+    public function testTheNewValueIsCutBeforeThePreviousValue(): void
+    {
+        $items = [];
+        for ($i = 0; $i < 10; $i++) {
+            $items[] = [
+                'index' => $i,
+                'key' => 'design/footer/field_' . $i,
+                'status' => 'ok',
+                'detail' => ['path' => 'design/footer/field_' . $i, 'previous' => str_repeat('p', 1000), 'value' => str_repeat('n', 4000)],
+            ];
+        }
+        $decoded = json_decode($this->writeAndCaptureSummary(['items' => $items]), true);
+
+        self::assertIsArray($decoded);
+        self::assertCount(10, $decoded['items']);
+        foreach ($decoded['items'] as $entry) {
+            self::assertSame(str_repeat('p', 1000), $entry['detail']['previous']);
+            self::assertTrue($entry['detail']['value']['__truncated__']);
+        }
+    }
+
+    public function testEveryAppliedItemIsKeptWhenEvenThePreviousValuesMustBeCut(): void
+    {
+        $items = [];
+        for ($i = 0; $i < 50; $i++) {
+            $items[] = [
+                'index' => $i,
+                'key' => 'design/footer/field_' . $i,
+                'status' => 'ok',
+                'detail' => ['path' => 'design/footer/field_' . $i, 'previous' => str_repeat('p', 2048), 'value' => str_repeat('n', 2048)],
+            ];
+        }
+        $encoded = $this->writeAndCaptureSummary(['items' => $items]);
+        $decoded = json_decode($encoded, true);
+
+        self::assertLessThanOrEqual(AuditLogger::SUMMARY_BUDGET_BYTES, strlen($encoded));
+        self::assertIsArray($decoded);
+        self::assertSame(range(0, 49), array_column($decoded['items'], 'index'));
+        foreach ($decoded['items'] as $entry) {
+            self::assertSame(2048, $entry['detail']['previous']['original_bytes']);
+            self::assertNotSame('', $entry['detail']['previous']['head']);
+        }
     }
 
     /**

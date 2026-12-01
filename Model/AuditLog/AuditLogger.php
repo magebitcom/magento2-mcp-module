@@ -39,12 +39,14 @@ class AuditLogger
      * @param DateTime $dateTime
      * @param PiiRedactor $redactor
      * @param LoggerInterface $logger
+     * @param ItemDetailTrimmer $trimmer
      */
     public function __construct(
         private readonly ResourceConnection $resourceConnection,
         private readonly DateTime $dateTime,
         private readonly PiiRedactor $redactor,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        private readonly ItemDetailTrimmer $trimmer = new ItemDetailTrimmer()
     ) {
     }
 
@@ -169,8 +171,12 @@ class AuditLogger
     }
 
     /**
-     * Keeps the largest number of leading `items` entries that fits the summary budget and adds what was left out
-     * to `items_truncated` (on top of any count the collector already set).
+     * Fits a summary with per-item detail into the summary budget without leaving applied items out.
+     *
+     * In order, until it fits: the strings of refused and failed items are cut to
+     * {@see ItemDetailTrimmer::UNAPPLIED_MAX_BYTES}; the strings of applied items are cut to the longest length that
+     * fits, the replaced (`previous`) value last; refused and failed items are left out; and only then are trailing
+     * entries left out and counted in `items_truncated` (on top of any count the collector already set).
      *
      * @param array<int|string, mixed> $summary
      * @param list<mixed> $items
@@ -189,7 +195,52 @@ class AuditLogger
         $already = isset($summary['items_truncated']) && is_int($summary['items_truncated'])
             ? $summary['items_truncated']
             : 0;
-        // The size grows with every kept entry, so the largest count that fits is found by bisection.
+
+        $items = array_map(
+            fn (mixed $entry): mixed => $this->trimmer->isApplied($entry)
+                ? $entry
+                : $this->trimmer->trim(
+                    $entry,
+                    ItemDetailTrimmer::UNAPPLIED_MAX_BYTES,
+                    ItemDetailTrimmer::UNAPPLIED_MAX_BYTES
+                ),
+            $items
+        );
+        $candidate = $this->withLeadingItems($summary, $items, count($items), $already);
+        if ($candidate !== null && strlen($candidate) <= self::SUMMARY_BUDGET_BYTES) {
+            return $candidate;
+        }
+
+        $longest = 0;
+        foreach ($items as $entry) {
+            $longest = max($longest, $this->trimmer->longestString($entry));
+        }
+        $fit = fn (int $limit, int $protectedLimit): ?string => $this->withLeadingItems(
+            $summary,
+            array_map(
+                fn (mixed $entry): mixed => $this->trimmer->isApplied($entry)
+                    ? $this->trimmer->trim($entry, $limit, $protectedLimit)
+                    : $entry,
+                $items
+            ),
+            count($items),
+            $already
+        );
+        $best = $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, PHP_INT_MAX))
+            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit(0, $limit));
+        if ($best !== null) {
+            return $best;
+        }
+
+        // Even with every string cut, the entries do not fit: refused and failed items go first, then trailing ones.
+        $applied = [];
+        foreach ($items as $entry) {
+            if ($this->trimmer->isApplied($entry)) {
+                $applied[] = $this->trimmer->trim($entry, 0, 0);
+            }
+        }
+        $already += count($items) - count($applied);
+        $items = $applied;
         $low = 0;
         $high = count($items) - 1;
         $best = null;
@@ -215,6 +266,31 @@ class AuditLogger
     }
 
     /**
+     * The encoding for the largest limit in [0, $max] that fits the summary budget, or null when even 0 does not.
+     *
+     * @param int $max
+     * @param callable(int): ?string $encodeWithLimit
+     * @return string|null
+     */
+    private function largestFitting(int $max, callable $encodeWithLimit): ?string
+    {
+        $low = 0;
+        $high = $max;
+        $best = null;
+        while ($low <= $high) {
+            $mid = intdiv($low + $high, 2);
+            $candidate = $encodeWithLimit($mid);
+            if ($candidate !== null && strlen($candidate) <= self::SUMMARY_BUDGET_BYTES) {
+                $best = $candidate;
+                $low = $mid + 1;
+            } else {
+                $high = $mid - 1;
+            }
+        }
+        return $best;
+    }
+
+    /**
      * @param array<int|string, mixed> $summary
      * @param list<mixed> $items
      * @param int $keep
@@ -224,7 +300,12 @@ class AuditLogger
     private function withLeadingItems(array $summary, array $items, int $keep, int $already): ?string
     {
         $summary['items'] = array_slice($items, 0, $keep);
-        $summary['items_truncated'] = $already + count($items) - $keep;
+        $truncated = $already + count($items) - $keep;
+        if ($truncated > 0) {
+            $summary['items_truncated'] = $truncated;
+        } else {
+            unset($summary['items_truncated']);
+        }
         $encoded = json_encode($summary, self::JSON_FLAGS);
         return $encoded === false ? null : $encoded;
     }
