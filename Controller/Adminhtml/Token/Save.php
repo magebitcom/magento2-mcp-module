@@ -23,6 +23,7 @@ use Magebit\Mcp\Model\Acl\AclChecker;
 use Magebit\Mcp\Model\Adminhtml\ConnectionOwnerGuard;
 use Magebit\Mcp\Model\Adminhtml\FormDataPersistence;
 use Magento\Backend\App\Action;
+use Magento\Framework\Acl\Builder as AclBuilder;
 use Magento\Backend\App\Action\Context;
 use Magento\Backend\Model\View\Result\Page;
 use Magento\Backend\Model\View\Result\Redirect;
@@ -58,6 +59,7 @@ class Save extends Action implements HttpPostActionInterface
      * @param FormDataPersistence $formDataPersistence
      * @param ConsentOfferedTools $consentOfferedTools
      * @param ConnectionOwnerGuard $ownerGuard
+     * @param AclBuilder $aclBuilder
      */
     public function __construct(
         Context $context,
@@ -70,7 +72,8 @@ class Save extends Action implements HttpPostActionInterface
         private readonly AclChecker $aclChecker,
         private readonly FormDataPersistence $formDataPersistence,
         private readonly ConsentOfferedTools $consentOfferedTools,
-        private readonly ConnectionOwnerGuard $ownerGuard
+        private readonly ConnectionOwnerGuard $ownerGuard,
+        private readonly AclBuilder $aclBuilder
     ) {
         parent::__construct($context);
     }
@@ -268,6 +271,11 @@ class Save extends Action implements HttpPostActionInterface
                 continue;
             }
             if (!isset($toolByAclId[$resourceId])) {
+                // A grouping node of the ACL tree (a satellite's own parent resource) has no tool; the picker
+                // submits it with its children. An id the merged ACL tree does not know is refused.
+                if ($this->aclBuilder->getAcl()->hasResource($resourceId)) {
+                    continue;
+                }
                 throw new LocalizedException(
                     __('%1 is not the permission of a registered tool.', [$resourceId])
                 );
