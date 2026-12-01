@@ -11,6 +11,7 @@ namespace Magebit\Mcp\Test\Unit\Tool\System\Job;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Api\ToolInterface;
 use Magebit\Mcp\Exception\ForbiddenException;
+use Magebit\Mcp\Model\Job\JobCanceller;
 use Magebit\Mcp\Model\Job\JobItemKeys;
 use Magebit\Mcp\Tool\System\Job\Cancel;
 use Magebit\Mcp\Tool\System\Job\Get;
@@ -153,8 +154,11 @@ class LiteralGrantTest extends JobToolTestCase
             'cancel' => new Cancel(
                 $this->contextProvider,
                 $this->access,
-                $this->jobs,
-                new JobItemKeys($this->registry)
+                new JobCanceller(
+                    $this->jobs,
+                    $this->createMock(LoggerInterface::class),
+                    new JobItemKeys($this->registry)
+                )
             ),
             default => new Resume(
                 $this->contextProvider,
