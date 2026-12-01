@@ -132,9 +132,8 @@ class RefreshTokenRotator
 
     /**
      * The grant to replay. A wildcard (null) stays the wildcard, so the connection keeps seeing new tools.
-     * A literal list loses the names that are no longer registered and never gains any. A literal list
-     * that loses every name is refused: replaying `[]` would be stored as the wildcard. A stored `[]` is
-     * legacy data the issuer already treats as the wildcard and is passed through unchanged.
+     * A literal list loses the names that are no longer registered and never gains any. A grant without
+     * tools (`[]`, or a list that loses every name) is refused: replaying `[]` would be stored as the wildcard.
      *
      * @param array<int, string>|null $scopes
      * @return array<int, string>|null
@@ -142,8 +141,14 @@ class RefreshTokenRotator
      */
     private function replayableToolNames(?array $scopes): ?array
     {
-        if ($scopes === null || $scopes === []) {
-            return $scopes;
+        if ($scopes === null) {
+            return null;
+        }
+        if ($scopes === []) {
+            throw new OAuthException(
+                'invalid_grant',
+                'This connection grants no tools; re-authorise the connection.'
+            );
         }
         $kept = array_values(array_filter(
             $scopes,

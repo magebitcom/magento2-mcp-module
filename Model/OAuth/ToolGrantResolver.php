@@ -10,6 +10,7 @@ namespace Magebit\Mcp\Model\OAuth;
 
 use Magebit\Mcp\Api\Data\OAuth\ClientInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
+use Magebit\Mcp\Exception\OAuthException;
 use Magebit\Mcp\Model\Acl\AclChecker;
 use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\User\Model\User;
@@ -147,6 +148,23 @@ class ToolGrantResolver
             $parts[] = Scope::WRITE->value;
         }
         return implode(' ', $parts);
+    }
+
+    /**
+     * The tool list to issue a token with for an authorization code's grant: null (every tool the admin's role
+     * allows) for the wildcard sentinel, the list otherwise. A grant without tools, or without a record, is
+     * refused: the issuer would store an empty list as NULL, which means every tool.
+     *
+     * @param array<int, string>|null $grantedTools
+     * @return array<int, string>|null
+     * @throws OAuthException
+     */
+    public static function toolNamesForIssue(?array $grantedTools): ?array
+    {
+        if ($grantedTools === null || $grantedTools === []) {
+            throw new OAuthException('invalid_grant', 'The authorization grants no tools.');
+        }
+        return self::isWildcard($grantedTools) ? null : array_values($grantedTools);
     }
 
     /**

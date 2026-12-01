@@ -614,17 +614,19 @@ class RefreshTokenRotatorTest extends TestCase
     }
 
     /**
-     * A stored `[]` is legacy data the issuer already treats as the wildcard; it is passed through unchanged.
+     * A stored `[]` grants no tools; replaying it would be stored as the wildcard, so it is refused before
+     * anything is revoked.
      */
-    public function testLegacyEmptyLiteralIsPassedThroughUnchanged(): void
+    public function testAGrantWithoutToolsIsRefusedBeforeRevoking(): void
     {
         $issuer = $this->createMock(AccessTokenIssuer::class);
-        $issuer->expects(self::once())
-            ->method('issue')
-            ->with(7, 'Claude', 42, true, [], 33)
-            ->willReturn($this->issuedPair());
+        $issuer->expects(self::never())->method('issue');
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::never())->method('revoke');
 
-        $this->rotatorForScopes([], ['catalog.product.list'], $issuer)->rotate('presented', 7);
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('grants no tools');
+        $this->rotatorForScopes([], ['catalog.product.list'], $issuer, $refreshRepo)->rotate('presented', 7);
     }
 
     /**

@@ -227,7 +227,8 @@ class Token implements
             : ($grantedTools !== null && $this->toolGrantResolver->hasWriteTool($grantedTools));
         // Wildcard grants collapse to NULL scopes on the token — runtime then treats
         // every tool the admin's role permits as in-scope (future tools auto-apply).
-        $toolNamesForIssue = $isWildcardGrant ? null : $grantedTools;
+        // A grant without tools is refused rather than issued as NULL.
+        $toolNamesForIssue = ToolGrantResolver::toolNamesForIssue($grantedTools);
 
         $pair = $this->accessTokenIssuer->issue(
             oauthClientId: $clientId,
