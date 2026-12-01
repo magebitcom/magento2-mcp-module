@@ -295,12 +295,15 @@ class Token implements
     }
 
     /**
+     * A parameter of the form-encoded request body; the query string is never read (RFC 6749 §3.2, §2.3.1), so
+     * credentials and codes do not end up in access logs.
+     *
      * @param string $name
      * @return string
      */
     private function stringParam(string $name): string
     {
-        $value = $this->request->getParam($name);
+        $value = $this->request->getPost($name);
         return is_string($value) ? $value : '';
     }
 

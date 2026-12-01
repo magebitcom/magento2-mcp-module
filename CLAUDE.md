@@ -80,7 +80,7 @@ The module also ships an OAuth 2.1 + PKCE authorization server at `/mcp/oauth/*`
 - `GET /mcp/oauth/protectedresourcemetadata` — RFC 9728. Advertised by `WWW-Authenticate` on every 401.
 - `GET /mcp/oauth/authorizationservermetadata` — RFC 8414. Lists endpoints + supported grants.
 - `GET|POST /mcp/oauth/authorize` — interactive consent screen. Requires Magento admin session.
-- `POST /mcp/oauth/token` — `authorization_code` and `refresh_token` grants.
+- `POST /mcp/oauth/token` — `authorization_code` and `refresh_token` grants. Parameters are read from the form body only (client credentials also from HTTP Basic), never from the query string.
 
 Issued access tokens are written to `magebit_mcp_token` with `oauth_client_id` set, so the bearer pipeline (`TokenAuthenticator`) doesn't change. Refresh tokens live in their own table with revoke-on-use rotation; `RefreshTokenRotator` refuses a refresh whose paired access token is revoked (any revoke path), so revoking a connection also ends its refresh chain.
 
