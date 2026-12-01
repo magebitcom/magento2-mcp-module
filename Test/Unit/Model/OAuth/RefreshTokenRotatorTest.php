@@ -413,6 +413,58 @@ class RefreshTokenRotatorTest extends TestCase
         $rotator->rotate('presented', 7);
     }
 
+    /**
+     * A concurrent rotation of the same refresh revoked it and its access token between the read and this check:
+     * the caller lost the rotation, which is reuse, so the chain the winner started is revoked.
+     */
+    public function testRotateTreatsALostRaceOnARevokedConnectionAsReuse(): void
+    {
+        $hasher = $this->createMock(TokenHasher::class);
+        $hasher->method('hash')->willReturn('h');
+
+        $refresh = $this->createMock(RefreshToken::class);
+        $refresh->method('getId')->willReturn(33);
+        $refresh->method('getOAuthClientId')->willReturn(7);
+        $refresh->method('isExpired')->willReturn(false);
+        $refresh->method('isRevoked')->willReturn(false);
+        $refresh->method('getAccessTokenId')->willReturn(99);
+
+        $child = $this->createMock(RefreshToken::class);
+        $child->method('getId')->willReturn(34);
+        $child->method('getAccessTokenId')->willReturn(100);
+
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->method('getByHash')->willReturn($refresh);
+        $refreshRepo->method('revoke')->willReturnCallback(static fn (int $id): bool => $id !== 33);
+        $refreshRepo->method('getChildren')->willReturnCallback(
+            static fn (int $parent): array => $parent === 33 ? [$child] : []
+        );
+
+        $accessToken = $this->createMock(Token::class);
+        $accessToken->method('getId')->willReturn(99);
+        $accessToken->method('isRevoked')->willReturn(true);
+
+        $tokenRepo = $this->createMock(TokenRepository::class);
+        $tokenRepo->method('getById')->with(99)->willReturn($accessToken);
+        $tokenRepo->expects(self::once())->method('revoke')->with(100);
+
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+
+        $rotator = new RefreshTokenRotator(
+            $hasher,
+            $refreshRepo,
+            $tokenRepo,
+            $this->createMock(ClientRepository::class),
+            $issuer,
+            $this->createMock(LoggerInterface::class)
+        );
+
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('Refresh token reuse detected.');
+        $rotator->rotate('presented', 7);
+    }
+
     public function testRotateRejectsIfClientNoLongerExists(): void
     {
         $hasher = $this->createMock(TokenHasher::class);

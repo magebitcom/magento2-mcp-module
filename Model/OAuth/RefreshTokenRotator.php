@@ -88,7 +88,11 @@ class RefreshTokenRotator
         // access token means the connection itself was revoked (grid, CLI, client-wide revoke, re-auth
         // policy). The refresh dies with it, and stays dead if the client is re-enabled or re-keyed.
         if ($oldAccessToken->isRevoked()) {
-            $this->refreshTokenRepository->revoke($storedId);
+            if (!$this->refreshTokenRepository->revoke($storedId)) {
+                // A concurrent rotation of this refresh won and revoked both: this caller lost, which is reuse.
+                $this->revokeChain($storedId);
+                throw new OAuthException('invalid_grant', 'Refresh token reuse detected.');
+            }
             throw new OAuthException(
                 'invalid_grant',
                 'This connection was revoked; re-authorise the connection.'
