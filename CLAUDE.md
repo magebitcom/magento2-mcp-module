@@ -160,7 +160,7 @@ This module ships a **dedicated log channel**. Classes inside the module inject 
 ## Database
 
 Two tables, declared in `etc/db_schema.xml`:
-- `magebit_mcp_token` — bearer tokens (HMAC-SHA256 hash keyed by `crypt/key`, `admin_user_id` FK with `onDelete=CASCADE`, `allow_writes`, revocation + expiry timestamps).
+- `magebit_mcp_token` — bearer tokens (HMAC-SHA256 hash keyed by `crypt/key`, `admin_user_id` FK with `onDelete=CASCADE`, `allow_writes`, revocation + expiry timestamps). `scopes_json`: SQL NULL means every tool the role allows; any other value that is not a JSON list of tool names means no tools (`Token::getScopes()` returns `[]`). The admin form refuses a custom selection naming no tool or an unknown ACL id, and the OAuth code exchange and refresh refuse a grant without tools instead of issuing NULL.
 - `magebit_mcp_audit_log` — one row per `POST /mcp` (PII-redacted `arguments_json` and tool-computed `result_summary_json`, each capped at 4 KiB and stored over the cap as the valid-JSON envelope `{__truncated__, original_bytes, head}`; duration, error code). If the insert still fails, `AuditLogger` logs an error with the request id and writes the row again with both payloads replaced by `{"__dropped__": true}`. `token_id` / `admin_user_id` both nullable with `onDelete=SET NULL` so revoking/deleting a token or admin preserves the history.
 
 Purged by `Cron/PurgeAuditLog` per `magebit_mcp/general/retention_days` (`0` disables purging).

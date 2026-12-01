@@ -101,6 +101,15 @@ class RefreshTokenRotator
             throw new OAuthException('invalid_client', 'Client no longer exists.', 401);
         }
 
+        // Only NULL is the wildcard; an empty list is no tools, and the issuer would store it as NULL.
+        $toolNames = $oldAccessToken->getScopes();
+        if ($toolNames === []) {
+            throw new OAuthException(
+                'invalid_grant',
+                'This connection grants no tools; re-authorise the connection.'
+            );
+        }
+
         // CAS revoke. Lost race → another caller already rotated this refresh: the row they
         // minted is downstream, so revoke the chain and signal §6.1 reuse to the caller.
         if (!$this->refreshTokenRepository->revoke($storedId)) {
@@ -117,7 +126,7 @@ class RefreshTokenRotator
             oauthClientName: $client->getName(),
             adminUserId: $oldAccessToken->getAdminUserId(),
             allowWrites: $oldAccessToken->getAllowWrites(),
-            toolNames: $oldAccessToken->getScopes(),
+            toolNames: $toolNames,
             parentRefreshTokenId: $storedId
         );
     }

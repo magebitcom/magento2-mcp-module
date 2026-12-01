@@ -223,7 +223,8 @@ class Save extends Action implements HttpPostActionInterface
      * collapses to "any tool the admin's role grants at runtime" (NULL).
      * Submitted ACL ids must (a) belong to a registered tool and (b) be
      * granted by the chosen admin user's role — the latter is the
-     * server-side counterpart to the disabled-node UI guard.
+     * server-side counterpart to the disabled-node UI guard. A custom
+     * selection that names no tool is refused rather than stored as NULL.
      *
      * @param array $raw
      * @phpstan-param array<string, mixed> $raw
@@ -240,18 +241,11 @@ class Save extends Action implements HttpPostActionInterface
         }
 
         $resourceIds = $raw['resource'] ?? [];
-        if (!is_array($resourceIds) || $resourceIds === []) {
-            return [];
-        }
-
         $submitted = [];
-        foreach ($resourceIds as $resourceId) {
+        foreach (is_array($resourceIds) ? $resourceIds : [] as $resourceId) {
             if (is_string($resourceId) && trim($resourceId) !== '') {
                 $submitted[trim($resourceId)] = true;
             }
-        }
-        if ($submitted === []) {
-            return [];
         }
 
         $toolByAclId = [];
@@ -269,9 +263,9 @@ class Save extends Action implements HttpPostActionInterface
                 continue;
             }
             if (!isset($toolByAclId[$resourceId])) {
-                // ACL declared by a module that no longer ships its tool — skip
-                // silently; runtime gate is the source of truth either way.
-                continue;
+                throw new LocalizedException(
+                    __('%1 is not the permission of a registered tool.', [$resourceId])
+                );
             }
             if (!$this->aclChecker->isAllowed($admin, $resourceId)) {
                 throw new LocalizedException(
@@ -279,6 +273,13 @@ class Save extends Action implements HttpPostActionInterface
                 );
             }
             $toolNames[] = $toolByAclId[$resourceId];
+        }
+
+        if ($toolNames === []) {
+            // An empty list would be stored as NULL, which means every tool the role allows.
+            throw new LocalizedException(
+                __('Select at least one tool, or choose access to all tools.')
+            );
         }
 
         return array_values(array_unique($toolNames));

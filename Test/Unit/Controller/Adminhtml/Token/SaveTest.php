@@ -305,7 +305,7 @@ class SaveTest extends TestCase
         $this->controller->execute();
     }
 
-    public function testUnknownAclIdGetsDroppedSilently(): void
+    public function testUnknownAclIdIsRefused(): void
     {
         $this->primeRequest([
             'admin_user_id' => '7',
@@ -324,17 +324,50 @@ class SaveTest extends TestCase
             $this->makeTool('system.store.list', 'Magebit_Mcp::tool_system_store_list'),
         ]);
 
-        $this->tokenGenerator->method('generate')->willReturn('plaintext');
-        $this->tokenHasher->method('hash')->willReturn('hash');
+        $this->messageManager->expects($this->once())
+            ->method('addErrorMessage')
+            ->with($this->stringContains('Magebit_Mcp::tool_orphaned_acl'));
+        $this->tokenRepository->expects($this->never())->method('save');
 
-        $token = $this->createMock(Token::class);
-        $token->method('getId')->willReturn(789);
-        $this->tokenFactory->method('create')->willReturn($token);
-        $token->expects($this->once())
-            ->method('setScopes')
-            ->with(['system.store.list']);
+        $this->controller->execute();
+    }
 
-        $this->tokenRepository->expects($this->once())->method('save');
+    /**
+     * @return array<string, array{0: array<int, string>}>
+     */
+    public static function selectionWithoutToolsProvider(): array
+    {
+        return [
+            'nothing ticked' => [[]],
+            'only group nodes' => [['mcp_group_system', 'Magebit_Mcp::tools']],
+        ];
+    }
+
+    /**
+     * @dataProvider selectionWithoutToolsProvider
+     * @param array<int, string> $resources
+     * @return void
+     */
+    public function testCustomSelectionWithoutToolsIsRefused(array $resources): void
+    {
+        $this->primeRequest([
+            'admin_user_id' => '7',
+            'name' => 'Empty Token',
+            'expires_at' => '',
+            'allow_writes' => '0',
+            'all_resources' => '0',
+            'resource' => $resources,
+        ]);
+        $this->primeAdmin(7);
+        $this->aclChecker->method('isAllowed')->willReturn(true);
+        $this->toolRegistry->method('all')->willReturn([
+            $this->makeTool('system.store.list', 'Magebit_Mcp::tool_system_store_list'),
+        ]);
+
+        $this->messageManager->expects($this->once())
+            ->method('addErrorMessage')
+            ->with($this->stringContains('Select at least one tool'));
+        $this->tokenRepository->expects($this->never())->method('save');
 
         $this->controller->execute();
     }

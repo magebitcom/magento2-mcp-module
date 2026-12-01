@@ -101,7 +101,7 @@ class TokenListCommand extends Command
         if ($scopes === null) {
             return '(all granted)';
         }
-        return implode(', ', $scopes);
+        return $scopes === [] ? '(no tools)' : implode(', ', $scopes);
     }
 
     /**

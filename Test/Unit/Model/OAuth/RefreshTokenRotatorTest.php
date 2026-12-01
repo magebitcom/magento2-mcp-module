@@ -369,6 +369,50 @@ class RefreshTokenRotatorTest extends TestCase
         }
     }
 
+    public function testRotateRefusesAGrantWithoutTools(): void
+    {
+        $hasher = $this->createMock(TokenHasher::class);
+        $hasher->method('hash')->willReturn('h');
+
+        $refresh = $this->createMock(RefreshToken::class);
+        $refresh->method('getId')->willReturn(33);
+        $refresh->method('getOAuthClientId')->willReturn(7);
+        $refresh->method('isExpired')->willReturn(false);
+        $refresh->method('isRevoked')->willReturn(false);
+        $refresh->method('getAccessTokenId')->willReturn(99);
+
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->method('getByHash')->willReturn($refresh);
+        $refreshRepo->expects(self::never())->method('revoke');
+
+        $accessToken = $this->createMock(Token::class);
+        $accessToken->method('getId')->willReturn(99);
+        $accessToken->method('isRevoked')->willReturn(false);
+        $accessToken->method('getScopes')->willReturn([]);
+
+        $tokenRepo = $this->createMock(TokenRepository::class);
+        $tokenRepo->method('getById')->willReturn($accessToken);
+
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+
+        $clientRepo = $this->createMock(ClientRepository::class);
+        $clientRepo->method('getById')->willReturn($this->createMock(Client::class));
+
+        $rotator = new RefreshTokenRotator(
+            $hasher,
+            $refreshRepo,
+            $tokenRepo,
+            $clientRepo,
+            $issuer,
+            $this->createMock(LoggerInterface::class)
+        );
+
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('grants no tools');
+        $rotator->rotate('presented', 7);
+    }
+
     public function testRotateRejectsIfClientNoLongerExists(): void
     {
         $hasher = $this->createMock(TokenHasher::class);

@@ -88,23 +88,25 @@ class Token extends AbstractModel implements TokenInterface
     }
 
     /**
+     * The tools this token may call: null (SQL NULL) for every tool the admin's role allows, otherwise the
+     * stored list. A stored value that is not a JSON list of tool names means no tools, never all of them.
+     *
      * @return array<int, string>|null
      */
     public function getScopes(): ?array
     {
-        $raw = $this->getDataStringOrNull(self::SCOPES_JSON);
-        if ($raw === null || $raw === '') {
+        $raw = $this->getData(self::SCOPES_JSON);
+        if ($raw === null) {
             return null;
         }
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
-            return null;
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($decoded) || !array_is_list($decoded)) {
+            return [];
         }
-        $scopes = array_values(array_filter(
+        return array_values(array_filter(
             $decoded,
             static fn (mixed $v): bool => is_string($v) && $v !== ''
         ));
-        return $scopes === [] ? null : $scopes;
     }
 
     /**

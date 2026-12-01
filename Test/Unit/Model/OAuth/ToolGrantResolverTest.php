@@ -11,6 +11,7 @@ namespace Magebit\Mcp\Test\Unit\Model\OAuth;
 use Magebit\Mcp\Api\ToolInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Api\Data\OAuth\ClientInterface;
 use Magebit\Mcp\Model\OAuth\ToolGrantResolver;
 use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\User\Model\User;
@@ -56,6 +57,35 @@ class ToolGrantResolverTest extends TestCase
 
         self::assertSame([], $resolver->intersect([], ['system.store.list'], $admin));
         self::assertSame([], $resolver->intersect(['system.store.list'], [], $admin));
+    }
+
+    public function testIssuedToolsOfAWildcardGrantAreEveryToolTheRoleAllows(): void
+    {
+        self::assertNull(ToolGrantResolver::toolNamesForIssue([ClientInterface::ALLOW_ALL_TOOLS_SENTINEL]));
+    }
+
+    public function testIssuedToolsOfALiteralGrantAreThatList(): void
+    {
+        self::assertSame(['system.store.list'], ToolGrantResolver::toolNamesForIssue(['system.store.list']));
+    }
+
+    /**
+     * @return array<string, array{0: array<int, string>|null}>
+     */
+    public static function grantWithoutToolsProvider(): array
+    {
+        return ['no record' => [null], 'empty list' => [[]]];
+    }
+
+    /**
+     * @dataProvider grantWithoutToolsProvider
+     * @param array<int, string>|null $granted
+     * @return void
+     */
+    public function testAGrantWithoutToolsIsRefused(?array $granted): void
+    {
+        $this->expectException(\Magebit\Mcp\Exception\OAuthException::class);
+        ToolGrantResolver::toolNamesForIssue($granted);
     }
 
     public function testIsWildcardDetectsSentinel(): void

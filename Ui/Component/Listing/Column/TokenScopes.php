@@ -14,7 +14,8 @@ use Magento\Framework\View\Element\UiComponentFactory;
 use Magento\Ui\Component\Listing\Columns\Column;
 
 /**
- * Renders `scopes_json` as tool-name chips; empty/null renders as "(all granted)".
+ * Renders `scopes_json` as tool-name chips; SQL NULL renders as "(all granted)", any other value that is not
+ * a list of tool names as "(no tools)", matching how the token is enforced.
  * See {@see \Magebit\Mcp\Api\Data\TokenInterface::getScopes()}.
  */
 class TokenScopes extends Column
@@ -65,12 +66,12 @@ class TokenScopes extends Column
      */
     private function renderCell(mixed $raw): string
     {
-        if (!is_string($raw) || $raw === '') {
+        if ($raw === null) {
             return '<span class="mcp-audit-muted">(all granted)</span>';
         }
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded) || $decoded === []) {
-            return '<span class="mcp-audit-muted">(all granted)</span>';
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($decoded) || !array_is_list($decoded)) {
+            return '<span class="mcp-audit-muted">(no tools)</span>';
         }
 
         $names = [];
@@ -80,7 +81,7 @@ class TokenScopes extends Column
             }
         }
         if ($names === []) {
-            return '<span class="mcp-audit-muted">(all granted)</span>';
+            return '<span class="mcp-audit-muted">(no tools)</span>';
         }
 
         if (count($names) <= self::INLINE_LIST_THRESHOLD) {
