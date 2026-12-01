@@ -118,6 +118,8 @@ For DI wiring and a full worked example see `docs/EXTENDING.md`.
 
 ## ACL layout
 
+Every "may this admin use X" check goes through `Model/Acl/AclChecker::isAllowed(User, resource)`: it asks a `Magento\Framework\Authorization` built for the user's ACL role, so `Authorization::isAllowed()` plugins (e.g. Hyvä Advanced Admin Permissions: extra roles, deny roles, grant expiry) answer as they do in the admin panel. While a check runs, `Model/Acl/AclEvaluationScope` publishes the user through `UserContextInterface` (`Plugin/Acl/EvaluatedAdminUserContextPlugin`) and, when that module is installed, its admin-user-id resolver (`Plugin/Acl/EvaluatedAdminUserIdPlugin`, di.xml only). A resource outside the merged ACL tree is denied to every role. Never read the ACL directly for an MCP caller.
+
 Tool ACL resources live under `Magebit_Mcp::tools` (see `etc/acl.xml`). When adding a new tool ACL in a satellite, follow the convention:
 
 - MCP tool name `catalog.product.get` → ACL resource `Vendor_Module::mcp_tool_catalog_product_get` (dots → underscores, because ACL ids can't contain dots).
