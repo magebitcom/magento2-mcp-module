@@ -17,7 +17,9 @@ class TokenGridCollectionTest extends TestCase
     {
         self::assertSame(
             ['id', 'admin_user_id', 'name', 'scopes_json', 'revoked_at'],
-            TokenGridCollection::visibleColumns(['id', 'admin_user_id', 'name', 'token_hash', 'scopes_json', 'revoked_at'])
+            TokenGridCollection::visibleColumns(
+                ['id', 'admin_user_id', 'name', 'token_hash', 'scopes_json', 'revoked_at']
+            )
         );
     }
 }

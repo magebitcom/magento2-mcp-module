@@ -52,7 +52,7 @@ class SaveTest extends TestCase
 
         $issuer = $this->createMock(ClientCredentialIssuer::class);
         $issuer->method('assertRedirectUrisValid')->willThrowException(
-            new InvalidArgumentException('Redirect URIs must be absolute HTTPS URIs (or http://localhost for development).')
+            new InvalidArgumentException('Redirect URIs must be absolute HTTPS URIs.')
         );
         $clients = $this->createMock(ClientRepository::class);
         $clients->method('getById')->willReturn($this->createMock(Client::class));

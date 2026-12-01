@@ -57,6 +57,7 @@ class TokenScopesTest extends TestCase
             [],
             ['name' => 'scopes_json']
         );
+        /** @var array{data: array{items: array<int, array<string, mixed>>}} $result */
         $result = $column->prepareDataSource(['data' => ['items' => [['scopes_json' => $stored]]]]);
         $cell = $result['data']['items'][0]['scopes_json'] ?? null;
         self::assertIsString($cell);
