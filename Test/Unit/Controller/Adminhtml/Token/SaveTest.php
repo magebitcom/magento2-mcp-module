@@ -12,6 +12,7 @@ use Magebit\Mcp\Api\ToolInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Controller\Adminhtml\Token\Save;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\Adminhtml\ConnectionOwnerGuard;
 use Magebit\Mcp\Model\Adminhtml\FormDataPersistence;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\TokenGenerator;
@@ -25,6 +26,7 @@ use Magento\Backend\Model\View\Result\Page;
 use Magento\Backend\Model\View\Result\Redirect;
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\Controller\ResultFactory;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Message\ManagerInterface as MessageManagerInterface;
 use Magento\Framework\View\LayoutInterface;
 use Magento\Framework\View\Page\Config as PageConfig;
@@ -119,6 +121,12 @@ class SaveTest extends TestCase
     // phpcs:ignore Magento2.Commenting.ClassPropertyPHPDocFormatting
     private FormDataPersistence&MockObject $formDataPersistence;
 
+    /**
+     * @phpstan-var ConnectionOwnerGuard&MockObject
+     */
+    // phpcs:ignore Magento2.Commenting.ClassPropertyPHPDocFormatting
+    private ConnectionOwnerGuard&MockObject $ownerGuard;
+
     private Save $controller;
 
     protected function setUp(): void
@@ -172,6 +180,7 @@ class SaveTest extends TestCase
         $this->toolRegistry = $this->createMock(ToolRegistryInterface::class);
         $this->aclChecker = $this->createMock(AclChecker::class);
         $this->formDataPersistence = $this->createMock(FormDataPersistence::class);
+        $this->ownerGuard = $this->createMock(ConnectionOwnerGuard::class);
 
         $this->controller = new Save(
             $this->context,
@@ -182,8 +191,31 @@ class SaveTest extends TestCase
             $this->tokenRepository,
             $this->toolRegistry,
             $this->aclChecker,
-            $this->formDataPersistence
+            $this->formDataPersistence,
+            $this->ownerGuard
         );
+    }
+
+    public function testRefusesAnAdminUserTheOwnerGuardRefuses(): void
+    {
+        $this->primeRequest([
+            'admin_user_id' => '9',
+            'name' => 'Other admin',
+            'expires_at' => '',
+            'allow_writes' => '1',
+            'all_resources' => '1',
+        ]);
+        $admin = $this->primeAdmin(9);
+        $this->ownerGuard->expects($this->once())->method('assertMayIssueFor')->with($admin)
+            ->willThrowException(new LocalizedException(__('Your role allows creating connections only for your own admin user.')));
+
+        $this->messageManager->expects($this->once())
+            ->method('addErrorMessage')
+            ->with($this->stringContains('only for your own admin user'));
+        $this->tokenRepository->expects($this->never())->method('save');
+        $this->tokenGenerator->expects($this->never())->method('generate');
+
+        $this->controller->execute();
     }
 
     public function testAllResourcesYieldsNullScopes(): void
@@ -315,11 +347,12 @@ class SaveTest extends TestCase
         $this->request->method('getPostValue')->willReturn($values);
     }
 
-    private function primeAdmin(int $id): void
+    private function primeAdmin(int $id): User
     {
         $admin = $this->createMock(User::class);
         $admin->method('getIsActive')->willReturn(1);
         $this->adminUserLookup->method('getById')->with($id)->willReturn($admin);
+        return $admin;
     }
 
     private function makeTool(string $name, string $aclResource): ToolInterface

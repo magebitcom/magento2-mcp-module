@@ -274,7 +274,8 @@ bin/magento cache:flush config
 
 Five separate admin-role permissions gate the module so a token-manager role need not see the audit log and vice versa:
 
-- `Magebit_Mcp::mcp_tokens` — create, list, revoke and delete bearer tokens
+- `Magebit_Mcp::mcp_tokens` — create bearer tokens for your own admin user; list, revoke and delete any admin's tokens
+  - `Magebit_Mcp::mcp_tokens_other_admins` — also create bearer tokens for other admin users. Even with it, the admin panel only creates a token for an admin user whose permissions the signed-in admin holds too, so a token never carries a permission its creator does not have. Without it the admin-user dropdown and the permission tree show only your own user. (`magebit:mcp:token:create` on the command line is not restricted: shell access is already full trust.)
 - `Magebit_Mcp::mcp_oauth_clients` — manage OAuth clients
 - `Magebit_Mcp::mcp_audit` — view the audit log
 - `Magebit_Mcp::mcp_tool_management` — enable and disable individual tools, see [Managing tools](#managing-tools)
