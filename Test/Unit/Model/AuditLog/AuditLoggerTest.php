@@ -306,6 +306,47 @@ class AuditLoggerTest extends TestCase
      *
      * @return void
      */
+    public function testFailedInsertIsRetriedWithoutThePayloadAndLoggedWithTheRequestId(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $context = $this->contextWithSummary(['ok' => true]);
+        $context->requestId = 'req-42';
+
+        $rows = [];
+        $this->connection->expects(self::exactly(2))->method('insert')->willReturnCallback(
+            function (string $table, array $row) use (&$rows): int {
+                $rows[] = $row;
+                if (count($rows) === 1) {
+                    throw new \RuntimeException('Invalid JSON text');
+                }
+                return 1;
+            }
+        );
+        $this->logger->expects(self::once())->method('error')->with(
+            self::stringContains('payload'),
+            self::callback(static fn (array $ctx): bool => ($ctx['request_id'] ?? null) === 'req-42')
+        );
+
+        $this->auditLogger->write($context);
+
+        self::assertSame('req-42', $rows[1][AuditEntryInterface::REQUEST_ID]);
+        foreach ([AuditEntryInterface::ARGUMENTS_JSON, AuditEntryInterface::RESULT_SUMMARY_JSON] as $column) {
+            $decoded = json_decode((string) $rows[1][$column], true);
+            self::assertIsArray($decoded);
+            self::assertTrue($decoded['__dropped__'] ?? false);
+        }
+    }
+
+    public function testFailedRetryIsLoggedAgain(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $this->connection->expects(self::exactly(2))->method('insert')
+            ->willThrowException(new \RuntimeException('database gone'));
+        $this->logger->expects(self::exactly(2))->method('error');
+
+        $this->auditLogger->write($this->contextWithSummary(['ok' => true]));
+    }
+
     public function testItemDetailIsRedactedLikeTheRestOfTheSummary(): void
     {
         $deploymentConfig = $this->createMock(DeploymentConfig::class);
