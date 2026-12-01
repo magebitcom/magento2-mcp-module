@@ -135,6 +135,14 @@
         </arguments>
     </type>
 
+    <type name="Magebit\Mcp\Model\Config\ConfigReadAcl">
+        <arguments>
+            <argument name="configStructure" xsi:type="object">
+                Magebit\Mcp\Model\Config\Structure\AdminhtmlLazy
+            </argument>
+        </arguments>
+    </type>
+
     <!-- The same instance is handed to Magento\Config\Model\Config in write(), so the redirect check
          and the save that follows it can never resolve against different structures. -->
     <type name="Magebit\Mcp\Model\Config\ConfigPathWriter">

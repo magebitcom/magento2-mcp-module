@@ -69,7 +69,7 @@ In addition to Tools, the module ships the MCP **Prompts** primitive — a `/`-m
 - `system.health_check` — "Is my store healthy?". Walks `system.cache.list`, `system.index.list`, `system.notification.list`. Read-only.
 - `system.refresh_after_edit` — "I just made changes — make them visible". Calls `system.cache.flush` then `system.index.reindex` per stale indexer. **Write-gated.**
 - `system.list_stores` — "Show me my stores". Calls `system.store.list`. Read-only.
-- `system.find_setting` — "Find a setting". Takes a `query` argument; maps natural-language description to a config path then calls `system.config.get`. Read-only.
+- `system.find_setting` — "Find a setting". Takes a `query` argument; maps natural-language description to a config path then calls `system.config.get`. Read-only. `system.config.get` needs `Magento_Config::config` (underlying ACL) and every declaring section's `<resource>` (contextual ACL via `Model/Config/ConfigReadAcl`, which is DI-wired to `AdminhtmlLazy`); a path no system.xml field stores, or a section without a resource, is refused in `execute()` with `ForbiddenException`.
 
 The `initialize` handler advertises both `tools` and `prompts: { listChanged: false }` in the capabilities block. The error code `-32016 PROMPT_NOT_FOUND` was added; next free is `-32017`.
 
