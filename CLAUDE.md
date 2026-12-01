@@ -82,7 +82,7 @@ The module also ships an OAuth 2.1 + PKCE authorization server at `/mcp/oauth/*`
 - `GET|POST /mcp/oauth/authorize` — interactive consent screen. Requires Magento admin session.
 - `POST /mcp/oauth/token` — `authorization_code` and `refresh_token` grants.
 
-Issued access tokens are written to `magebit_mcp_token` with `oauth_client_id` set, so the bearer pipeline (`TokenAuthenticator`) doesn't change. Refresh tokens live in their own table with revoke-on-use rotation.
+Issued access tokens are written to `magebit_mcp_token` with `oauth_client_id` set, so the bearer pipeline (`TokenAuthenticator`) doesn't change. Refresh tokens live in their own table with revoke-on-use rotation; `RefreshTokenRotator` refuses a refresh whose paired access token is revoked (any revoke path), so revoking a connection also ends its refresh chain.
 
 **Scope catalog (`Model/OAuth/Scope`):** two scopes — `mcp:read` (read tools) and `mcp:write` (also enables write tools). Advertised in `scopes_supported` on both metadata endpoints. The OAuth `scope` parameter flows through every step:
 

@@ -342,6 +342,59 @@ class RefreshTokenRotatorTest extends TestCase
         }
     }
 
+    public function testRotateRefusesRefreshWhosePairedAccessTokenWasRevoked(): void
+    {
+        $hasher = $this->createMock(TokenHasher::class);
+        $hasher->method('hash')->willReturn('h');
+
+        $refresh = $this->createMock(RefreshToken::class);
+        $refresh->method('getId')->willReturn(33);
+        $refresh->method('getOAuthClientId')->willReturn(7);
+        $refresh->method('isExpired')->willReturn(false);
+        $refresh->method('isRevoked')->willReturn(false);
+        $refresh->method('getAccessTokenId')->willReturn(99);
+
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->method('getByHash')->willReturn($refresh);
+        $refreshRepo->expects(self::once())->method('revoke')->with(33)->willReturn(true);
+
+        $accessToken = $this->createMock(Token::class);
+        $accessToken->method('getId')->willReturn(99);
+        $accessToken->method('isRevoked')->willReturn(true);
+        $accessToken->method('getScopes')->willReturn(null);
+
+        $tokenRepo = $this->createMock(TokenRepository::class);
+        $tokenRepo->method('getById')->with(99)->willReturn($accessToken);
+
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+
+        $client = $this->createMock(Client::class);
+        $clientRepo = $this->createMock(ClientRepository::class);
+        $clientRepo->method('getById')->willReturn($client);
+
+        $rotator = new RefreshTokenRotator(
+            $hasher,
+            $refreshRepo,
+            $tokenRepo,
+            $clientRepo,
+            $issuer,
+            $this->createMock(LoggerInterface::class),
+            $this->registryWith(['catalog.product.list'])
+        );
+
+        try {
+            $rotator->rotate('presented', 7);
+            self::fail('Expected OAuthException');
+        } catch (OAuthException $e) {
+            self::assertSame('invalid_grant', $e->oauthError);
+            self::assertSame(
+                'This connection was revoked; re-authorise the connection.',
+                $e->getMessage()
+            );
+        }
+    }
+
     public function testRotateRejectsIfClientNoLongerExists(): void
     {
         $hasher = $this->createMock(TokenHasher::class);
