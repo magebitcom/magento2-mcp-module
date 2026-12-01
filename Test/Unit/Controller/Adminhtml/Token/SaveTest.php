@@ -25,6 +25,8 @@ use Magento\Backend\Model\Session;
 use Magento\Backend\Model\View\Result\Page;
 use Magento\Backend\Model\View\Result\Redirect;
 use Magento\Framework\App\Request\Http as HttpRequest;
+use Magento\Framework\Acl;
+use Magento\Framework\Acl\Builder as AclBuilder;
 use Magento\Framework\Controller\ResultFactory;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Message\ManagerInterface as MessageManagerInterface;
@@ -181,6 +183,13 @@ class SaveTest extends TestCase
         $this->aclChecker = $this->createMock(AclChecker::class);
         $this->formDataPersistence = $this->createMock(FormDataPersistence::class);
         $this->ownerGuard = $this->createMock(ConnectionOwnerGuard::class);
+        // The merged ACL tree knows the tool resources and a satellite's grouping node, not the orphaned id.
+        $acl = $this->createMock(Acl::class);
+        $acl->method('hasResource')->willReturnCallback(
+            static fn (string $id): bool => $id !== 'Magebit_Mcp::tool_orphaned_acl'
+        );
+        $aclBuilder = $this->createMock(AclBuilder::class);
+        $aclBuilder->method('getAcl')->willReturn($acl);
 
         $this->controller = new Save(
             $this->context,
@@ -192,7 +201,8 @@ class SaveTest extends TestCase
             $this->toolRegistry,
             $this->aclChecker,
             $this->formDataPersistence,
-            $this->ownerGuard
+            $this->ownerGuard,
+            $aclBuilder
         );
     }
 
@@ -303,6 +313,31 @@ class SaveTest extends TestCase
         $this->formDataPersistence->expects($this->atLeastOnce())
             ->method('set')
             ->with($this->isType('array'));
+
+        $this->controller->execute();
+    }
+
+    public function testASatelliteGroupingNodeInTheSelectionIsSkipped(): void
+    {
+        $this->primeRequest([
+            'admin_user_id' => '7',
+            'name' => 'Scoped Token',
+            'expires_at' => '',
+            'allow_writes' => '0',
+            'all_resources' => '0',
+            'resource' => ['Vendor_Satellite::tools', 'Magebit_Mcp::tool_system_store_list'],
+        ]);
+        $this->primeAdmin(7);
+        $this->aclChecker->method('isAllowed')->willReturn(true);
+        $this->toolRegistry->method('all')->willReturn([
+            $this->makeTool('system.store.list', 'Magebit_Mcp::tool_system_store_list'),
+        ]);
+        $this->tokenGenerator->method('generate')->willReturn('plaintext');
+        $this->tokenHasher->method('hash')->willReturn('hash');
+        $token = $this->createMock(Token::class);
+        $this->tokenFactory->method('create')->willReturn($token);
+        $token->expects($this->once())->method('setScopes')->with(['system.store.list']);
+        $this->tokenRepository->expects($this->once())->method('save');
 
         $this->controller->execute();
     }
