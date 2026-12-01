@@ -10,6 +10,7 @@ namespace Magebit\Mcp\Block\Adminhtml\Token\Edit\Tab;
 
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Helper\Acl\ToolResourceTree;
+use Magebit\Mcp\Model\Adminhtml\ConnectionOwnerGuard;
 use Magebit\Mcp\Model\Adminhtml\FormDataPersistence;
 use Magento\Backend\Block\Template;
 use Magento\Backend\Block\Template\Context;
@@ -29,6 +30,7 @@ class Scopes extends Template implements TabInterface
      * @param ToolRegistryInterface $toolRegistry
      * @param FormDataPersistence $formDataPersistence
      * @param Json $jsonSerializer
+     * @param ConnectionOwnerGuard $ownerGuard
      * @param array $data
      * @phpstan-param array<string, mixed> $data
      */
@@ -38,6 +40,7 @@ class Scopes extends Template implements TabInterface
         private readonly ToolRegistryInterface $toolRegistry,
         private readonly FormDataPersistence $formDataPersistence,
         private readonly Json $jsonSerializer,
+        private readonly ConnectionOwnerGuard $ownerGuard,
         array $data = []
     ) {
         parent::__construct($context, $data);
@@ -74,7 +77,11 @@ class Scopes extends Template implements TabInterface
      */
     public function getInitialTreeJson(): string
     {
-        $tree = $this->toolResourceTree->build($this->resolveRestoredAdminUserId());
+        $adminUserId = $this->resolveRestoredAdminUserId();
+        if ($adminUserId !== null && !$this->ownerGuard->mayView($adminUserId)) {
+            $adminUserId = null;
+        }
+        $tree = $this->toolResourceTree->build($adminUserId);
         $encoded = $this->jsonSerializer->serialize($tree);
         return is_string($encoded) ? $encoded : '[]';
     }

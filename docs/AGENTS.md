@@ -178,7 +178,7 @@ Every tool is gated by its own admin-role permission, so a token or OAuth consen
 
 - the individual tools that role should be able to drive, under **MCP Tools**
 - **MCP OAuth — Approve Client Access** (`Magebit_Mcp::mcp_oauth_authorize`) if this admin will complete an OAuth consent. Without it the consent screen refuses them, and the client's sign-in dead-ends with nothing wrong on the client's side — an easy failure to misdiagnose
-- the management permissions the role actually needs, which are deliberately separate: `Magebit_Mcp::mcp_tokens` (bearer tokens), `Magebit_Mcp::mcp_oauth_clients` (OAuth clients), `Magebit_Mcp::mcp_audit` (audit log), `Magebit_Mcp::mcp_tool_management` (switching tools on and off), `Magebit_Mcp::mcp_prompts` (prompts), `Magebit_Mcp::config` (the module's settings)
+- the management permissions the role actually needs, which are deliberately separate: `Magebit_Mcp::mcp_tokens` (bearer tokens for the admin's own user; add `Magebit_Mcp::mcp_tokens_other_admins` to create them for other admin users whose permissions the admin also holds), `Magebit_Mcp::mcp_oauth_clients` (OAuth clients), `Magebit_Mcp::mcp_audit` (audit log), `Magebit_Mcp::mcp_tool_management` (switching tools on and off), `Magebit_Mcp::mcp_prompts` (prompts), `Magebit_Mcp::config` (the module's settings)
 
 None of this is needed for a full administrator, and none of it can be granted from the command line. Stage 6 tells you whether it landed.
 

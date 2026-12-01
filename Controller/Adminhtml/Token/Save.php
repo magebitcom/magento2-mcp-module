@@ -20,6 +20,7 @@ use Magebit\Mcp\Model\OAuth\ConsentOfferedTools;
 use Magebit\Mcp\Model\TokenFactory;
 use Magebit\Mcp\Model\TokenRepository;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\Adminhtml\ConnectionOwnerGuard;
 use Magebit\Mcp\Model\Adminhtml\FormDataPersistence;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
@@ -37,6 +38,7 @@ use Throwable;
 /**
  * POST `magebit_mcp/token/save` — mints a bearer; the freshly issued plaintext is
  * rendered inline on the response so it never lands in session storage.
+ * The admin user is the signed-in admin's own unless {@see ConnectionOwnerGuard} allows another.
  * Validation failures bounce back to New with the submitted form preserved via
  * the request-scoped {@see FormDataPersistence}.
  */
@@ -55,6 +57,7 @@ class Save extends Action implements HttpPostActionInterface
      * @param AclChecker $aclChecker
      * @param FormDataPersistence $formDataPersistence
      * @param ConsentOfferedTools $consentOfferedTools
+     * @param ConnectionOwnerGuard $ownerGuard
      */
     public function __construct(
         Context $context,
@@ -66,7 +69,8 @@ class Save extends Action implements HttpPostActionInterface
         private readonly ToolRegistryInterface $toolRegistry,
         private readonly AclChecker $aclChecker,
         private readonly FormDataPersistence $formDataPersistence,
-        private readonly ConsentOfferedTools $consentOfferedTools
+        private readonly ConsentOfferedTools $consentOfferedTools,
+        private readonly ConnectionOwnerGuard $ownerGuard
     ) {
         parent::__construct($context);
     }
@@ -98,6 +102,8 @@ class Save extends Action implements HttpPostActionInterface
             if ((int) $admin->getIsActive() !== 1) {
                 throw new \RuntimeException((string) __('Selected admin user is inactive.'));
             }
+            // A connection never carries a permission the signed-in admin does not hold.
+            $this->ownerGuard->assertMayIssueFor($admin);
             $scopeToolNames = $this->extractScopeToolNames($raw, $admin);
         } catch (NoSuchEntityException $e) {
             $this->preserveFormData($raw);
