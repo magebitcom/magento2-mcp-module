@@ -11,7 +11,7 @@ namespace Magebit\Mcp\Model\Acl;
 use Magento\Framework\Acl\Builder as AclBuilder;
 use Magento\Framework\AuthorizationFactory;
 use Magento\Framework\AuthorizationInterface;
-use Magento\Framework\Authorization\PolicyInterface;
+use Magento\Framework\Authorization\Policy\Acl as AclPolicy;
 use Magento\User\Model\User;
 use Throwable;
 
@@ -37,13 +37,13 @@ class AclChecker
     /**
      * @param AclBuilder $aclBuilder
      * @param AuthorizationFactory $authorizationFactory
-     * @param PolicyInterface $aclPolicy
+     * @param AclPolicy $aclPolicy The ACL policy itself, not the PolicyInterface preference (allow-all by default).
      * @param AclEvaluationScope $evaluationScope
      */
     public function __construct(
         private readonly AclBuilder $aclBuilder,
         private readonly AuthorizationFactory $authorizationFactory,
-        private readonly PolicyInterface $aclPolicy,
+        private readonly AclPolicy $aclPolicy,
         private readonly AclEvaluationScope $evaluationScope
     ) {
     }
