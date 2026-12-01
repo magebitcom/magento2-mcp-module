@@ -121,6 +121,113 @@ class AuditLoggerTest extends TestCase
         );
     }
 
+    public function testArgumentsOverBudgetAreStoredAsValidMarkedJson(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $context = $this->contextWithSummary(['ok' => true]);
+        $context->arguments = ['cache_type' => array_fill(0, 600, 'config_padding')];
+
+        $row = $this->writeAndCapture($context);
+
+        $this->assertMarkedEnvelope($row[AuditEntryInterface::ARGUMENTS_JSON]);
+    }
+
+    public function testResultSummaryOverBudgetIsStoredAsValidMarkedJson(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $context = $this->contextWithSummary(['rows' => array_fill(0, 600, 'summary_padding')]);
+
+        $row = $this->writeAndCapture($context);
+
+        $this->assertMarkedEnvelope($row[AuditEntryInterface::RESULT_SUMMARY_JSON]);
+    }
+
+    public function testMultibyteArgumentsOverBudgetStayValidJson(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $context = $this->contextWithSummary(['ok' => true]);
+        $context->arguments = ['text' => str_repeat("\u{00e9}\"\\", 3000)];
+
+        $row = $this->writeAndCapture($context);
+
+        $this->assertMarkedEnvelope($row[AuditEntryInterface::ARGUMENTS_JSON]);
+    }
+
+    public function testFailedInsertIsRetriedWithoutThePayloadAndLoggedWithTheRequestId(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $context = $this->contextWithSummary(['ok' => true]);
+        $context->requestId = 'req-42';
+
+        $rows = [];
+        $this->connection->expects(self::exactly(2))->method('insert')->willReturnCallback(
+            function (string $table, array $row) use (&$rows): int {
+                $rows[] = $row;
+                if (count($rows) === 1) {
+                    throw new \RuntimeException('Invalid JSON text');
+                }
+                return 1;
+            }
+        );
+        $this->logger->expects(self::once())->method('error')->with(
+            self::stringContains('payload'),
+            self::callback(static fn (array $ctx): bool => ($ctx['request_id'] ?? null) === 'req-42')
+        );
+
+        $this->auditLogger->write($context);
+
+        self::assertSame('req-42', $rows[1][AuditEntryInterface::REQUEST_ID]);
+        self::assertSame('db.query', $rows[1][AuditEntryInterface::TOOL_NAME]);
+        foreach ([AuditEntryInterface::ARGUMENTS_JSON, AuditEntryInterface::RESULT_SUMMARY_JSON] as $column) {
+            $decoded = json_decode((string) $rows[1][$column], true);
+            self::assertIsArray($decoded);
+            self::assertTrue($decoded['__dropped__'] ?? false);
+        }
+    }
+
+    public function testFailedRetryIsLoggedAgain(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $this->connection->expects(self::exactly(2))->method('insert')
+            ->willThrowException(new \RuntimeException('database gone'));
+        $this->logger->expects(self::exactly(2))->method('error');
+
+        $this->auditLogger->write($this->contextWithSummary(['ok' => true]));
+    }
+
+    /**
+     * @param AuditContext $context
+     * @return array<string, mixed>
+     */
+    private function writeAndCapture(AuditContext $context): array
+    {
+        $captured = [];
+        $this->connection->expects(self::once())->method('insert')->willReturnCallback(
+            function (string $table, array $row) use (&$captured): int {
+                $captured = $row;
+                return 1;
+            }
+        );
+        $this->logger->expects(self::never())->method('error');
+        $this->auditLogger->write($context);
+        return $captured;
+    }
+
+    /**
+     * @param mixed $stored
+     * @return void
+     */
+    private function assertMarkedEnvelope(mixed $stored): void
+    {
+        self::assertIsString($stored);
+        self::assertLessThanOrEqual(4096, strlen($stored));
+        $decoded = json_decode($stored, true);
+        self::assertIsArray($decoded, 'stored value must be valid JSON');
+        self::assertTrue($decoded['__truncated__'] ?? false);
+        self::assertIsInt($decoded['original_bytes'] ?? null);
+        self::assertIsString($decoded['head'] ?? null);
+    }
+
     /**
      * @param array<int|string, mixed> $summary
      * @return AuditContext
