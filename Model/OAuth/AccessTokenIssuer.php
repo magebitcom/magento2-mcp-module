@@ -167,8 +167,8 @@ class AccessTokenIssuer
             );
         }
 
-        // ROTATE — revoke marks `revoked_at`; refresh tokens whose access_token row is
-        // revoked become unusable through the rotator's reuse-detection.
+        // ROTATE — revoke marks `revoked_at`; the rotator refuses a refresh token whose paired
+        // access token is revoked, so the replaced connection cannot be renewed.
         foreach ($active as $token) {
             $id = $token->getId();
             if ($id !== null) {

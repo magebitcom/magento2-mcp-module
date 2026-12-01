@@ -267,7 +267,7 @@ bin/magento magebit:mcp:oauth:client:delete <id>
 
 Two things to know about revocation:
 
-- **Disabling an OAuth client** blocks new grants, and its existing tokens are refused on their next request because `/mcp` checks the client's disabled flag. `set-status --disabled` (and the admin-UI toggle) also revokes them, so they stay dead if the client is enabled again.
+- **Disabling an OAuth client** blocks new grants, and its existing tokens are refused on their next request because `/mcp` checks the client's disabled flag. `set-status --disabled` (and the admin-UI toggle) also revokes them, so they stay dead if the client is enabled again. A revoked access token's refresh token is refused too (`invalid_grant`), so a revoked connection cannot renew itself; the client has to re-authorise.
 - **Deleting an OAuth client** revokes its tokens first, from the admin panel and the CLI, because the database only clears the token's link to the client. Only the CLI's `delete --keep-tokens` leaves them valid until they expire.
 
 Rotating a client secret is the exception: it deliberately leaves live tokens working, so a client can pick up the new secret without an outage. Pass `--revoke-tokens` when the old secret may have leaked.

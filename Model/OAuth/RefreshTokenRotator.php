@@ -84,6 +84,17 @@ class RefreshTokenRotator
             throw new OAuthException('invalid_grant', 'Linked access token row missing.');
         }
 
+        // Rotation revokes the refresh before its access token, so a live refresh paired with a revoked
+        // access token means the connection itself was revoked (grid, CLI, client-wide revoke, re-auth
+        // policy). The refresh dies with it, and stays dead if the client is re-enabled or re-keyed.
+        if ($oldAccessToken->isRevoked()) {
+            $this->refreshTokenRepository->revoke($storedId);
+            throw new OAuthException(
+                'invalid_grant',
+                'This connection was revoked; re-authorise the connection.'
+            );
+        }
+
         try {
             $client = $this->clientRepository->getById($oauthClientId);
         } catch (NoSuchEntityException) {
