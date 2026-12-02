@@ -18,9 +18,11 @@ use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
  * Bounded: it keeps entries up to a byte cap and only counts the rest, so a long job run holds no more than that. The
  * cap is twice the audit summary budget, because redaction can shrink entries before {@see AuditLogger} fits the
  * final summary into the budget. Applied items come first: a refused or failed item's strings are cut to
- * {@see ItemDetailTrimmer::UNAPPLIED_MAX_BYTES}, it is evicted to make room for an applied one, and an applied item
- * that does not fit whole is kept with its strings cut ({@see ItemDetailTrimmer}). Only once an applied item does not
- * fit even cut are it and every later item counted instead of kept.
+ * {@see ItemDetailTrimmer::UNAPPLIED_MAX_BYTES}, and it is evicted to make room for an applied one. When an applied
+ * item does not fit, every applied item kept so far and the new one share a lower string limit
+ * ({@see ItemDetailTrimmer}: the replaced value is cut last), so no applied item is left out for the size of another.
+ * Only once applied items do not fit even with every string cut are the new one and every later item counted instead
+ * of kept.
  */
 class ItemAuditCollector
 {
@@ -40,6 +42,20 @@ class ItemAuditCollector
     private int $dropped = 0;
 
     private bool $full = false;
+
+    /**
+     * Limit for the strings of applied entries outside {@see ItemDetailTrimmer::PROTECTED_KEYS}; null while uncut.
+     *
+     * @var int|null
+     */
+    private ?int $limit = null;
+
+    /**
+     * Limit for the strings of applied entries under {@see ItemDetailTrimmer::PROTECTED_KEYS}; null while uncut.
+     *
+     * @var int|null
+     */
+    private ?int $protectedLimit = null;
 
     private readonly ItemDetailTrimmer $trimmer;
 
@@ -78,14 +94,14 @@ class ItemAuditCollector
         }
         $entry = ['index' => $index, 'key' => $key, 'status' => $status, 'detail' => $detail];
         $applied = $this->trimmer->isApplied($entry);
-        if (!$applied) {
-            /** @var array{index: int, key: string|null, status: string, detail: array<string, mixed>} $entry */
-            $entry = $this->trimmer->trim(
+        /** @var array{index: int, key: string|null, status: string, detail: array<string, mixed>} $entry */
+        $entry = $applied
+            ? $this->trimApplied($entry, $this->limit, $this->protectedLimit)
+            : $this->trimmer->trim(
                 $entry,
                 ItemDetailTrimmer::UNAPPLIED_MAX_BYTES,
                 ItemDetailTrimmer::UNAPPLIED_MAX_BYTES
             );
-        }
         $size = $this->size($entry);
         if ($size === null || $this->full) {
             // Not storable as JSON (e.g. invalid UTF-8), or past the bound; counted so the row still says so.
@@ -94,16 +110,14 @@ class ItemAuditCollector
         }
         if ($applied && !$this->fits($size)) {
             $this->evictUnappliedFor($size);
-            if (!$this->fits($size)) {
-                $entry = $this->cutToFit($entry);
-                $size = $entry === null ? null : $this->size($entry);
+            if (!$this->fits($size) && !$this->shareRoomWith($entry)) {
+                $this->full = true;
+                $this->dropped++;
             }
+            return;
         }
         // +1 for the separating comma.
-        if ($entry === null || $size === null || !$this->fits($size)) {
-            if ($applied) {
-                $this->full = true;
-            }
+        if (!$this->fits($size)) {
             $this->dropped++;
             return;
         }
@@ -140,38 +154,135 @@ class ItemAuditCollector
     }
 
     /**
-     * The entry with its strings cut to the longest length that fits the room left (the replaced value last), or
-     * null when it does not fit even with every string cut.
+     * Keeps the new applied entry by lowering the string limits of every kept applied entry and the new one together:
+     * first the limit outside the replaced value, then the replaced value's own. Each lowering at least halves the
+     * limit it changes, so a long run lowers it only a few dozen times. False, with nothing changed, when the entries
+     * do not fit even with every string cut.
      *
      * @param array{index: int, key: string|null, status: string, detail: array<string, mixed>} $entry
-     * @return array{index: int, key: string|null, status: string, detail: array<string, mixed>}|null
+     * @return bool
      */
-    private function cutToFit(array $entry): ?array
+    private function shareRoomWith(array $entry): bool
     {
-        $longest = $this->trimmer->longestString($entry);
-        foreach ([true, false] as $cutOthersFirst) {
-            $best = null;
-            $low = 0;
-            $high = $longest;
-            while ($low <= $high) {
-                $mid = intdiv($low + $high, 2);
-                /** @var array{index: int, key: string|null, status: string, detail: array<string, mixed>} $candidate */
-                $candidate = $cutOthersFirst
-                    ? $this->trimmer->trim($entry, $mid, PHP_INT_MAX)
-                    : $this->trimmer->trim($entry, 0, $mid);
-                $size = $this->size($candidate);
-                if ($size !== null && $this->fits($size)) {
-                    $best = $candidate;
-                    $low = $mid + 1;
-                } else {
-                    $high = $mid - 1;
-                }
-            }
-            if ($best !== null) {
-                return $best;
+        $entries = [...$this->entries, $entry];
+        $longest = 0;
+        foreach ($entries as $kept) {
+            if ($this->trimmer->isApplied($kept)) {
+                $longest = max($longest, $this->trimmer->longestString($kept));
             }
         }
-        return null;
+        $limit = $this->largestFitting($entries, min($longest, $this->halved($this->limit)), null);
+        if ($limit !== null) {
+            return $this->keep($entries, $limit, $this->protectedLimit);
+        }
+        $protectedLimit = $this->largestFitting($entries, min($longest, $this->halved($this->protectedLimit)), 0);
+        return $protectedLimit !== null && $this->keep($entries, 0, $protectedLimit);
+    }
+
+    /**
+     * The largest limit, at most the given one, under which the entries fit; null when none does. With $fixedLimit
+     * null the limit searched is the one outside the replaced value, otherwise the replaced value's own.
+     *
+     * @param list<array{index: int, key: string|null, status: string, detail: array<string, mixed>}> $entries
+     * @param int $high
+     * @param int|null $fixedLimit
+     * @return int|null
+     */
+    private function largestFitting(array $entries, int $high, ?int $fixedLimit): ?int
+    {
+        $best = null;
+        $low = 0;
+        while ($low <= $high) {
+            $mid = intdiv($low + $high, 2);
+            $bytes = $fixedLimit === null
+                ? $this->bytesOf($entries, $mid, $this->protectedLimit)
+                : $this->bytesOf($entries, $fixedLimit, $mid);
+            if ($bytes !== null && $bytes <= $this->maxBytes) {
+                $best = $mid;
+                $low = $mid + 1;
+            } else {
+                $high = $mid - 1;
+            }
+        }
+        return $best;
+    }
+
+    /**
+     * @param list<array{index: int, key: string|null, status: string, detail: array<string, mixed>}> $entries
+     * @param int $limit
+     * @param int|null $protectedLimit
+     * @return bool
+     */
+    private function keep(array $entries, int $limit, ?int $protectedLimit): bool
+    {
+        $kept = [];
+        $bytes = 0;
+        foreach ($entries as $entry) {
+            $entry = $this->trimmer->isApplied($entry) ? $this->trimApplied($entry, $limit, $protectedLimit) : $entry;
+            $size = $this->size($entry);
+            if ($size === null) {
+                return false;
+            }
+            $bytes += $size + 1;
+            $kept[] = $entry;
+        }
+        if ($bytes > $this->maxBytes) {
+            return false;
+        }
+        $this->entries = $kept;
+        $this->bytes = $bytes;
+        $this->limit = $limit;
+        $this->protectedLimit = $protectedLimit;
+        return true;
+    }
+
+    /**
+     * Bytes the entries take with applied ones cut to the given limits, separators included; null if one cannot be
+     * encoded.
+     *
+     * @param list<array{index: int, key: string|null, status: string, detail: array<string, mixed>}> $entries
+     * @param int $limit
+     * @param int|null $protectedLimit
+     * @return int|null
+     */
+    private function bytesOf(array $entries, int $limit, ?int $protectedLimit): ?int
+    {
+        $bytes = 0;
+        foreach ($entries as $entry) {
+            $size = $this->size(
+                $this->trimmer->isApplied($entry) ? $this->trimApplied($entry, $limit, $protectedLimit) : $entry
+            );
+            if ($size === null) {
+                return null;
+            }
+            $bytes += $size + 1;
+        }
+        return $bytes;
+    }
+
+    /**
+     * @param array{index: int, key: string|null, status: string, detail: array<string, mixed>} $entry
+     * @param int|null $limit
+     * @param int|null $protectedLimit
+     * @return array{index: int, key: string|null, status: string, detail: array<string, mixed>}
+     */
+    private function trimApplied(array $entry, ?int $limit, ?int $protectedLimit): array
+    {
+        if ($limit === null && $protectedLimit === null) {
+            return $entry;
+        }
+        /** @var array{index: int, key: string|null, status: string, detail: array<string, mixed>} $trimmed */
+        $trimmed = $this->trimmer->trim($entry, $limit ?? PHP_INT_MAX, $protectedLimit ?? PHP_INT_MAX);
+        return $trimmed;
+    }
+
+    /**
+     * @param int|null $limit
+     * @return int
+     */
+    private function halved(?int $limit): int
+    {
+        return $limit === null ? PHP_INT_MAX : intdiv($limit, 2);
     }
 
     /**

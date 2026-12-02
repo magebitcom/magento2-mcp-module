@@ -122,6 +122,89 @@ class ItemAuditCollectorTest extends TestCase
     }
 
     /**
+     * An applied entry that fills the bound on its own gives up value bytes, so every later applied entry is still
+     * named with its key, status and previous value.
+     *
+     * @return void
+     */
+    public function testALargeFirstAppliedEntryLeavesRoomForEveryLaterAppliedOne(): void
+    {
+        $collector = new ItemAuditCollector();
+        $collector->begin();
+        $large = ['path' => 'web/a/0', 'previous' => 'old0', 'value' => str_repeat('v', 65024)];
+        $collector->add(0, 'web/a/0', 'ok', $large);
+        for ($i = 1; $i < 6; $i++) {
+            $path = 'web/a/' . $i;
+            $collector->add($i, $path, 'ok', ['path' => $path, 'previous' => 'old' . $i, 'value' => 'new' . $i]);
+        }
+
+        $summary = $collector->toSummary();
+        $items = $summary['items'] ?? [];
+        self::assertArrayNotHasKey('items_truncated', $summary);
+        self::assertSame(range(0, 5), array_column($items, 'index'));
+        $keys = array_map(static fn (int $i): string => 'web/a/' . $i, range(0, 5));
+        self::assertSame($keys, array_column($items, 'key'));
+        self::assertSame(array_fill(0, 6, 'ok'), array_column($items, 'status'));
+        foreach ($items as $i => $entry) {
+            self::assertSame('old' . $i, $entry['detail']['previous']);
+        }
+        $value = $items[0]['detail']['value'];
+        self::assertIsArray($value);
+        self::assertTrue($value['__truncated__'] ?? false);
+        self::assertSame(65024, $value['original_bytes'] ?? null);
+        for ($i = 1; $i < 6; $i++) {
+            self::assertSame('new' . $i, $items[$i]['detail']['value']);
+        }
+        self::assertLessThanOrEqual(ItemAuditCollector::DEFAULT_MAX_BYTES, $this->keptBytes($items));
+    }
+
+    /**
+     * A full batch of applied entries that each carry large values keeps every entry, each with its values cut.
+     *
+     * @return void
+     */
+    public function testFiftyAppliedEntriesWithLargeValuesAreAllKept(): void
+    {
+        $collector = new ItemAuditCollector();
+        $collector->begin();
+        for ($i = 0; $i < 50; $i++) {
+            $path = 'web/b/' . $i;
+            $collector->add($i, $path, 'ok', [
+                'path' => $path,
+                'previous' => str_repeat('p', 20000),
+                'value' => str_repeat('v', 20000),
+            ]);
+        }
+
+        $summary = $collector->toSummary();
+        $items = $summary['items'] ?? [];
+        self::assertArrayNotHasKey('items_truncated', $summary);
+        self::assertSame(range(0, 49), array_column($items, 'index'));
+        foreach ($items as $i => $entry) {
+            self::assertSame('web/b/' . $i, $entry['key']);
+            self::assertSame('ok', $entry['status']);
+            $previous = $entry['detail']['previous'];
+            self::assertIsArray($previous);
+            self::assertTrue($previous['__truncated__'] ?? false);
+            self::assertSame(20000, $previous['original_bytes'] ?? null);
+        }
+        self::assertLessThanOrEqual(ItemAuditCollector::DEFAULT_MAX_BYTES, $this->keptBytes($items));
+    }
+
+    /**
+     * @param array<int, mixed> $items
+     * @return int
+     */
+    private function keptBytes(array $items): int
+    {
+        $bytes = 0;
+        foreach ($items as $entry) {
+            $bytes += strlen((string) json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) + 1;
+        }
+        return $bytes;
+    }
+
+    /**
      * The default bound leaves headroom over the audit budget, since redaction can shrink entries before the logger
      * fits the summary.
      *
