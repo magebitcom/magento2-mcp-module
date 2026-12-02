@@ -8,13 +8,19 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Test\Unit\Model\Job;
 
+use Magebit\Mcp\Api\BulkToolInterface;
 use Magebit\Mcp\Api\Data\JobInterface;
+use Magebit\Mcp\Api\LoggerInterface;
+use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Model\Config\ModuleConfig;
 use Magebit\Mcp\Model\Job\Job;
+use Magebit\Mcp\Model\Job\JobCanceller;
 use Magebit\Mcp\Model\Job\JobConnection;
 use Magebit\Mcp\Model\Job\JobFactory;
+use Magebit\Mcp\Model\Job\JobItemKeys;
 use Magebit\Mcp\Model\Job\JobRepository;
 use Magebit\Mcp\Model\ResourceModel\Job as JobResource;
+use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
 use Magento\Framework\DataObject\IdentityGeneratorInterface;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
@@ -1207,6 +1213,58 @@ class JobRepositoryTest extends TestCase
         $job = (new ObjectManager($this))->getObject(Job::class, ['data' => $data]);
         $this->assertInstanceOf(Job::class, $job);
         return $job;
+    }
+
+    /**
+     * Cancelling every open job records the key of each item not yet run, as cancelling one job by id does.
+     *
+     * @return void
+     */
+    public function testCancellingOpenJobsRecordsTheKeysOfTheirRemainingItems(): void
+    {
+        $row = [
+            'entity_id' => 5, 'job_id' => 'q1', 'tool_name' => 'catalog.product.bulk', 'admin_user_id' => 1,
+            'state' => JobInterface::STATE_QUEUED, 'next_index' => 1, 'total' => 3,
+            'items_json' => '[{"sku":"A"},{"sku":"B"},{"sku":"C"}]',
+        ];
+        $columns = [];
+        $select = $this->createMock(Select::class);
+        $select->method('from')->willReturnCallback(
+            function (string $table, array $cols) use (&$columns, $select): Select {
+                $columns = $cols;
+                return $select;
+            }
+        );
+        $select->method('where')->willReturnSelf();
+        $select->method('order')->willReturnSelf();
+        $this->connection->method('select')->willReturn($select);
+        // Only the selected columns come back, as from the database.
+        $this->connection->method('fetchAll')->willReturnCallback(
+            function () use (&$columns, $row): array {
+                return [array_intersect_key($row, array_flip($columns))];
+            }
+        );
+
+        $jobs = $this->repository->listOpen();
+        self::assertCount(1, $jobs);
+
+        $bulk = $this->createMock(BulkToolInterface::class);
+        $bulk->method('getItemKeyField')->willReturn('sku');
+        $adapter = $this->createMock(BulkToolAdapter::class);
+        $adapter->method('getBulkTool')->willReturn($bulk);
+        $registry = $this->createMock(ToolRegistryInterface::class);
+        $registry->method('get')->willReturn($adapter);
+        $cancelRepository = $this->createMock(JobRepository::class);
+        $cancelRepository->method('cancelIfQueued')->with('q1')->willReturn(true);
+        $cancelRepository->expects(self::once())->method('markRemainingCancelled')
+            ->with('q1', 1, [1 => 'B', 2 => 'C']);
+        $canceller = new JobCanceller(
+            $cancelRepository,
+            $this->createMock(LoggerInterface::class),
+            new JobItemKeys($registry)
+        );
+
+        self::assertSame(JobCanceller::OUTCOME_CANCELLED, $canceller->cancelJob($jobs[0]));
     }
 
     /**

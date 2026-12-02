@@ -83,7 +83,8 @@ class JobRepository
     ];
 
     /**
-     * What the revoke cleanup needs to mark a cancelled job's items ({@see JobCanceller}, {@see JobItemKeys}).
+     * What cancelling a job needs to mark its items ({@see JobCanceller}, {@see JobItemKeys}): the revoke cleanup
+     * and {@see self::listOpen()}.
      */
     private const CLEANUP_COLUMNS = ['entity_id', 'job_id', 'tool_name', 'state', 'next_index', 'total', 'items_json'];
 
@@ -634,7 +635,8 @@ class JobRepository
     }
 
     /**
-     * Every queued or running job, for an operator cancelling all of them (`magebit:mcp:job:cancel --all-open`).
+     * Every queued or running job, for an operator cancelling all of them (`magebit:mcp:job:cancel --all-open`),
+     * with the stored items, so the cancellation records the key of each item not yet run.
      *
      * @return list<JobInterface>
      */
@@ -642,7 +644,7 @@ class JobRepository
     {
         $connection = $this->connection();
         $select = $connection->select()
-            ->from($this->resource->getMainTable(), self::LIST_COLUMNS)
+            ->from($this->resource->getMainTable(), self::CLEANUP_COLUMNS)
             ->where('state IN (?)', [JobInterface::STATE_QUEUED, JobInterface::STATE_RUNNING])
             ->order('entity_id ASC');
         return $this->hydrate($connection->fetchAll($select));
