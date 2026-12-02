@@ -16,6 +16,7 @@ use Magebit\Mcp\Api\JobSnapshotProviderInterface;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\AuthenticatedContextProvider;
 use Magebit\Mcp\Model\AuditLog\AuditContext;
@@ -34,6 +35,8 @@ use Magebit\Mcp\Model\Token;
 use Magebit\Mcp\Model\TokenRepository;
 use Magebit\Mcp\Model\Tool\Bulk\BulkExecutor;
 use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollector;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollectorFactory;
 use Magebit\Mcp\Model\Tool\Bulk\ItemResult;
 use Magebit\Mcp\Model\Tool\DisabledTools;
 use Magebit\Mcp\Model\Tool\ToolAvailability;
@@ -319,7 +322,8 @@ class JobRunnerTest extends TestCase
             $auditFactory,
             $this->logger,
             $this->runIds,
-            new JobItemKeys($this->registry)
+            new JobItemKeys($this->registry),
+            $this->itemAuditFactory()
         );
     }
 
@@ -1895,5 +1899,17 @@ class JobRunnerTest extends TestCase
             )
         );
         return $jobs;
+    }
+
+    /**
+     * @return ItemAuditCollectorFactory
+     */
+    private function itemAuditFactory(): ItemAuditCollectorFactory
+    {
+        $factory = $this->createMock(ItemAuditCollectorFactory::class);
+        $factory->method('create')->willReturnCallback(
+            static fn (): ItemAuditCollector => new ItemAuditCollector(new ItemDetailTrimmer())
+        );
+        return $factory;
     }
 }

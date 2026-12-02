@@ -33,13 +33,15 @@ class BulkToolAdapter implements ToolInterface, UnderlyingAclAwareInterface, Ava
      * @param BulkExecutor $executor
      * @param JobSchedulerInterface $scheduler
      * @param AuthenticatedContextProvider $contextProvider
+     * @param ItemAuditCollectorFactory $itemAuditFactory
      */
     public function __construct(
         private readonly BulkToolInterface $tool,
         private readonly BulkSchemaFactory $schemaFactory,
         private readonly BulkExecutor $executor,
         private readonly JobSchedulerInterface $scheduler,
-        private readonly AuthenticatedContextProvider $contextProvider
+        private readonly AuthenticatedContextProvider $contextProvider,
+        private readonly ItemAuditCollectorFactory $itemAuditFactory
     ) {
     }
 
@@ -158,7 +160,7 @@ class BulkToolAdapter implements ToolInterface, UnderlyingAclAwareInterface, Ava
         }
 
         // Fills only for a tool that gives per-item audit detail; otherwise it adds nothing to the summary.
-        $itemAudit = new ItemAuditCollector();
+        $itemAudit = $this->itemAuditFactory->create();
         $batch = $this->executor->run(
             $this->tool,
             $items,

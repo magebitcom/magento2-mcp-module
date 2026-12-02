@@ -20,6 +20,7 @@ use Magebit\Mcp\Model\AuditLog\AuditLogger;
 use Magebit\Mcp\Model\Tool\Bulk\BulkErrorCode;
 use Magebit\Mcp\Model\Tool\Bulk\BulkExecutor;
 use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollector;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollectorFactory;
 use Magebit\Mcp\Model\Tool\Bulk\ItemResult;
 use Magento\Framework\App\Area;
 use Magento\Framework\App\State;
@@ -72,6 +73,7 @@ class JobRunner
      * @param LoggerInterface $logger
      * @param IdentityGeneratorInterface $identityGenerator
      * @param JobItemKeys $itemKeys
+     * @param ItemAuditCollectorFactory $itemAuditFactory
      */
     public function __construct(
         private readonly JobRepository $jobs,
@@ -84,7 +86,8 @@ class JobRunner
         private readonly AuditContextFactory $auditContextFactory,
         private readonly LoggerInterface $logger,
         private readonly IdentityGeneratorInterface $identityGenerator,
-        private readonly JobItemKeys $itemKeys
+        private readonly JobItemKeys $itemKeys,
+        private readonly ItemAuditCollectorFactory $itemAuditFactory
     ) {
     }
 
@@ -106,7 +109,7 @@ class JobRunner
         $audit = $this->auditContextFactory->create();
         $audit->method = self::AUDIT_METHOD;
         // Per-item audit detail of the items this run processes (only for tools that give it).
-        $itemAudit = new ItemAuditCollector();
+        $itemAudit = $this->itemAuditFactory->create();
         try {
             $job = $this->jobs->getByJobId($jobId);
             $audit->toolName = $job->getToolName();

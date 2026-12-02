@@ -57,17 +57,16 @@ class ItemAuditCollector
      */
     private ?int $protectedLimit = null;
 
-    private readonly ItemDetailTrimmer $trimmer;
-
     /**
+     * Created per run through the generated `ItemAuditCollectorFactory`.
+     *
+     * @param ItemDetailTrimmer $trimmer
      * @param int $maxBytes
-     * @param ItemDetailTrimmer|null $trimmer The collector is created with `new`; a null default keeps it compilable.
      */
     public function __construct(
-        private readonly int $maxBytes = self::DEFAULT_MAX_BYTES,
-        ?ItemDetailTrimmer $trimmer = null
+        private readonly ItemDetailTrimmer $trimmer,
+        private readonly int $maxBytes = self::DEFAULT_MAX_BYTES
     ) {
-        $this->trimmer = $trimmer ?? new ItemDetailTrimmer();
     }
 
     /**

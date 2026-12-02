@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Magebit\Mcp\Test\Unit\Model\Tool\Bulk;
 
 use Magebit\Mcp\Model\AuditLog\AuditLogger;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollector;
 use PHPUnit\Framework\TestCase;
 
@@ -21,7 +22,7 @@ class ItemAuditCollectorTest extends TestCase
      */
     public function testNothingIsAddedUntilBegun(): void
     {
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
         $collector->add(0, 'a', 'ok', ['x' => 1]);
 
         self::assertSame([], $collector->toSummary());
@@ -32,7 +33,7 @@ class ItemAuditCollectorTest extends TestCase
      */
     public function testEntriesKeepIndexKeyStatusAndDetail(): void
     {
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
         $collector->begin();
         $collector->add(0, 'a/b/c', 'ok', ['previous' => '1', 'value' => '2']);
         $collector->add(2, null, 'error', ['value' => '3']);
@@ -50,7 +51,7 @@ class ItemAuditCollectorTest extends TestCase
      */
     public function testBegunWithoutEntriesStillReportsAnEmptyList(): void
     {
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
         $collector->begin();
 
         self::assertSame(['items' => []], $collector->toSummary());
@@ -63,7 +64,7 @@ class ItemAuditCollectorTest extends TestCase
      */
     public function testOnlyLeadingEntriesWithinTheBoundAreKept(): void
     {
-        $collector = new ItemAuditCollector(200);
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer(), 200);
         $collector->begin();
         for ($i = 0; $i < 10; $i++) {
             $collector->add($i, 'k' . $i, 'ok', ['value' => str_repeat('v', 30)]);
@@ -82,7 +83,7 @@ class ItemAuditCollectorTest extends TestCase
 
     public function testRefusedEntriesCannotCrowdOutAppliedOnes(): void
     {
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
         $collector->begin();
         for ($i = 0; $i < 6; $i++) {
             $path = 'refused/path/' . $i;
@@ -104,7 +105,7 @@ class ItemAuditCollectorTest extends TestCase
 
     public function testAnOversizedAppliedEntryIsKeptWithItsValuesCut(): void
     {
-        $collector = new ItemAuditCollector(2000);
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer(), 2000);
         $collector->begin();
         $detail = ['path' => 'web/a/b', 'previous' => 'old', 'value' => str_repeat('v', 5000)];
         $collector->add(0, 'web/a/b', 'ok', $detail);
@@ -129,7 +130,7 @@ class ItemAuditCollectorTest extends TestCase
      */
     public function testALargeFirstAppliedEntryLeavesRoomForEveryLaterAppliedOne(): void
     {
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
         $collector->begin();
         $large = ['path' => 'web/a/0', 'previous' => 'old0', 'value' => str_repeat('v', 65024)];
         $collector->add(0, 'web/a/0', 'ok', $large);
@@ -165,7 +166,7 @@ class ItemAuditCollectorTest extends TestCase
      */
     public function testFiftyAppliedEntriesWithLargeValuesAreAllKept(): void
     {
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
         $collector->begin();
         for ($i = 0; $i < 50; $i++) {
             $path = 'web/b/' . $i;
@@ -220,7 +221,7 @@ class ItemAuditCollectorTest extends TestCase
      */
     public function testUnencodableDetailIsCountedNotKept(): void
     {
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
         $collector->begin();
         $collector->add(0, 'a', 'ok', ['value' => "\xB1\x31"]);
         $collector->add(1, 'b', 'ok', ['value' => 'fine']);

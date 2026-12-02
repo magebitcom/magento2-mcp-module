@@ -15,6 +15,7 @@ use Magebit\Mcp\Api\BulkToolLifecycleInterface;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Exception\ForbiddenException;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\Tool\Bulk\BatchResult;
 use Magebit\Mcp\Model\Tool\Bulk\BulkErrorCode;
 use Magebit\Mcp\Model\Tool\Bulk\BulkExecutor;
@@ -365,7 +366,7 @@ class BulkExecutorTest extends TestCase
                 return $item['sku'] === 'C' ? null : ['sku' => $item['sku']];
             }
         );
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
 
         $this->executor->run(
             $tool,
@@ -390,7 +391,7 @@ class BulkExecutorTest extends TestCase
         $tool->method('processItem')->willReturn(ItemResult::ok(5));
         $tool->method('getItemAuditDetail')->willThrowException(new RuntimeException('detail broke'));
         $this->logger->expects(self::once())->method('error')->with('MCP bulk item audit detail failed.');
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
 
         $result = $this->executor->run($tool, [['sku' => 'A']], false, $this->admin, auditCollector: $collector);
 
@@ -403,7 +404,7 @@ class BulkExecutorTest extends TestCase
     {
         $tool = $this->tool(BulkToolInterface::class);
         $tool->method('processItem')->willReturn(ItemResult::ok());
-        $collector = new ItemAuditCollector();
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
 
         $this->executor->run($tool, [['sku' => 'A']], false, $this->admin, auditCollector: $collector);
 
@@ -481,7 +482,7 @@ class BulkExecutorTest extends TestCase
             static function (int $index, array $row) use (&$seen): void {
                 $seen[] = $row;
             },
-            auditCollector: new ItemAuditCollector(),
+            auditCollector: new ItemAuditCollector(new ItemDetailTrimmer()),
             beforeItem: static fn (int $index, ?string $key): ?ItemResult => $index === 0
                 ? ItemResult::error(BulkErrorCode::INTERRUPTED, 'stopped mid-item')
                 : null
