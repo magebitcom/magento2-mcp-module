@@ -27,6 +27,8 @@ use Magebit\Mcp\Model\OAuth\AdminAuthorizationDecision;
 use Magebit\Mcp\Model\OAuth\AdminAuthorizationGate;
 use Magento\User\Model\User;
 use PHPUnit\Framework\MockObject\MockObject;
+use Magebit\Mcp\Api\ToolInterface;
+use Magebit\Mcp\Model\Tool\WriteMode;
 use PHPUnit\Framework\TestCase;
 
 class RefreshTokenRotatorTest extends TestCase
@@ -658,6 +660,41 @@ class RefreshTokenRotatorTest extends TestCase
         $this->rotatorFor(null, $issuer)->rotate('presented', 7);
     }
 
+    public function testARefreshOfAReadOnlyWildcardGrantKeepsOnlyReadToolsOfALiteralCap(): void
+    {
+        $this->clientCap = ['catalog.product.list', 'system.cache.flush'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorFor(null, $issuer, null, false)->rotate('presented', 7);
+    }
+
+    public function testARefreshOfAReadOnlyGrantKeepsNoWriteToolOfItsOwnList(): void
+    {
+        $this->clientCap = ['catalog.product.list', 'system.cache.flush'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorFor(['catalog.product.list', 'system.cache.flush'], $issuer, null, false)
+            ->rotate('presented', 7);
+    }
+
+    public function testARefreshOfAReadOnlyGrantIsRefusedWhenTheCapHasOnlyWriteTools(): void
+    {
+        $this->clientCap = ['system.cache.flush'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::never())->method('revoke');
+
+        $this->expectException(OAuthException::class);
+        $this->rotatorFor(null, $issuer, $refreshRepo, false)->rotate('presented', 7);
+    }
+
     public function testRefreshIsRefusedWhenTheClientNoLongerAllowsAnyGrantedTool(): void
     {
         $this->clientCap = ['sales.order.get'];
@@ -694,7 +731,8 @@ class RefreshTokenRotatorTest extends TestCase
     private function rotatorFor(
         ?array $scopes,
         AccessTokenIssuer $issuer,
-        ?RefreshTokenRepository $refreshRepo = null
+        ?RefreshTokenRepository $refreshRepo = null,
+        bool $allowWrites = true
     ): RefreshTokenRotator {
         $hasher = $this->createMock(TokenHasher::class);
         $hasher->method('hash')->willReturn('h');
@@ -708,7 +746,7 @@ class RefreshTokenRotatorTest extends TestCase
         $accessToken = $this->createMock(Token::class);
         $accessToken->method('getId')->willReturn(99);
         $accessToken->method('getAdminUserId')->willReturn(42);
-        $accessToken->method('getAllowWrites')->willReturn(true);
+        $accessToken->method('getAllowWrites')->willReturn($allowWrites);
         $accessToken->method('getScopes')->willReturn($scopes);
         $tokenRepo = $this->createMock(TokenRepository::class);
         $tokenRepo->method('getById')->willReturn($accessToken);
@@ -736,10 +774,19 @@ class RefreshTokenRotatorTest extends TestCase
      */
     private function registry(): ToolRegistryInterface
     {
+        $known = ['catalog.product.list', 'sales.order.get', 'system.cache.flush'];
         $registry = $this->createMock(ToolRegistryInterface::class);
         $registry->method('has')->willReturnCallback(
-            static fn (string $name): bool => in_array($name, ['catalog.product.list', 'sales.order.get'], true)
+            static fn (string $name): bool => in_array($name, $known, true)
         );
+        $registry->method('get')->willReturnCallback(function (string $name): ToolInterface {
+            $tool = $this->createMock(ToolInterface::class);
+            $tool->method('getName')->willReturn($name);
+            $tool->method('getWriteMode')->willReturn(
+                $name === 'system.cache.flush' ? WriteMode::WRITE : WriteMode::READ
+            );
+            return $tool;
+        });
         return $registry;
     }
 
