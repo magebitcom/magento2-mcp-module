@@ -29,7 +29,6 @@ class EvaluatedAdminUserContextPlugin
      * @param UserContextInterface $subject
      * @param int|null $result
      * @return int|null
-     * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
     public function afterGetUserId(UserContextInterface $subject, $result)
     {
@@ -40,7 +39,6 @@ class EvaluatedAdminUserContextPlugin
      * @param UserContextInterface $subject
      * @param int|null $result
      * @return int|null
-     * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
     public function afterGetUserType(UserContextInterface $subject, $result)
     {

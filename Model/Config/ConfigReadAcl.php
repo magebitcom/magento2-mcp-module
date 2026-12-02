@@ -44,7 +44,8 @@ class ConfigReadAcl
 
         $resources = [];
         foreach ($declaring as $structurePath) {
-            $sectionId = explode('/', (string) $structurePath)[0];
+            // A non-string entry gives no section, and so no resource: the read is refused below.
+            $sectionId = explode('/', is_string($structurePath) ? $structurePath : '')[0];
             $section = $sectionId === '' ? null : $this->configStructure->getElement($sectionId);
             $resource = $section instanceof Section ? $section->getAttribute('resource') : null;
             if (!is_string($resource) || $resource === '') {
