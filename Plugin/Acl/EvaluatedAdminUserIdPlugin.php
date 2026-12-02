@@ -32,7 +32,6 @@ class EvaluatedAdminUserIdPlugin
      * @param object $subject
      * @param int|null $result
      * @return int|null
-     * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
     public function afterGetUserId(object $subject, ?int $result): ?int
     {
