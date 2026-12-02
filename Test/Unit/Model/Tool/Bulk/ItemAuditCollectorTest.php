@@ -193,6 +193,45 @@ class ItemAuditCollectorTest extends TestCase
     }
 
     /**
+     * In a long run the collector keeps exactly as many applied entries as fit with their long values cut to nothing
+     * and their short strings whole.
+     *
+     * @return void
+     */
+    public function testALongRunKeepsEveryAppliedEntryThatFitsWithItsLongValuesCut(): void
+    {
+        $collector = new ItemAuditCollector(new ItemDetailTrimmer());
+        $collector->begin();
+        $fitting = 0;
+        $bytes = 0;
+        $counting = true;
+        for ($i = 0; $i < 2000; $i++) {
+            $path = 'web/x/' . $i;
+            $collector->add($i, $path, 'ok', [
+                'path' => $path,
+                'previous' => str_repeat('p', 3000),
+                'value' => str_repeat('v', 3000),
+            ]);
+            $cut = ['__truncated__' => true, 'original_bytes' => 3000, 'head' => ''];
+            $bare = ['index' => $i, 'key' => $path, 'status' => 'ok', 'detail' => [
+                'path' => $path,
+                'previous' => $cut,
+                'value' => $cut,
+            ]];
+            $bytes += strlen((string) json_encode($bare, JSON_UNESCAPED_SLASHES)) + 1;
+            if ($counting && $bytes <= ItemAuditCollector::DEFAULT_MAX_BYTES) {
+                $fitting++;
+            } else {
+                $counting = false;
+            }
+        }
+
+        $summary = $collector->toSummary();
+        self::assertSame(range(0, $fitting - 1), array_column($summary['items'] ?? [], 'index'));
+        self::assertSame(2000 - $fitting, $summary['items_truncated'] ?? null);
+    }
+
+    /**
      * @param array<int, mixed> $items
      * @return int
      */

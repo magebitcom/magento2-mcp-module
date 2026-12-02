@@ -175,8 +175,9 @@ class AuditLogger
      *
      * In order, until it fits: the strings of refused and failed items are cut to
      * {@see ItemDetailTrimmer::UNAPPLIED_MAX_BYTES}; the strings of applied items are cut to the longest length that
-     * fits, the replaced (`previous`) value last; refused and failed items are left out; and only then are trailing
-     * entries left out and counted in `items_truncated` (on top of any count the collector already set).
+     * fits, the replaced (`previous`) value last; refused and failed items are left out and the strings of applied
+     * items cut again for the room that frees; and only then are trailing entries left out and counted in
+     * `items_truncated` (on top of any count the collector already set).
      *
      * @param array<int|string, mixed> $summary
      * @param list<mixed> $items
@@ -211,38 +212,22 @@ class AuditLogger
             return $candidate;
         }
 
-        $longest = 0;
-        foreach ($items as $entry) {
-            $longest = max($longest, $this->trimmer->longestString($entry));
-        }
-        $fit = fn (int $limit, int $protectedLimit): ?string => $this->withLeadingItems(
-            $summary,
-            array_map(
-                fn (mixed $entry): mixed => $this->trimmer->isApplied($entry)
-                    ? $this->trimmer->trim($entry, $limit, $protectedLimit)
-                    : $entry,
-                $items
-            ),
-            count($items),
-            $already
-        );
-        $best = $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, PHP_INT_MAX))
-            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit(0, $limit));
+        $best = $this->withAppliedValuesCut($summary, $items, $already);
         if ($best !== null) {
             return $best;
         }
 
         // Even with every string cut, the entries do not fit: refused and failed items go first, then trailing ones.
-        $applied = [];
-        foreach ($items as $entry) {
-            if ($this->trimmer->isApplied($entry)) {
-                $applied[] = $this->trimmer->trim($entry, 0, 0);
-            }
-        }
+        $applied = array_values(array_filter($items, fn (mixed $entry): bool => $this->trimmer->isApplied($entry)));
         $already += count($items) - count($applied);
         $items = $applied;
+        $best = $this->withAppliedValuesCut($summary, $items, $already);
+        if ($best !== null) {
+            return $best;
+        }
+        $items = array_map(fn (mixed $entry): mixed => $this->trimmer->trim($entry, 0, 0), $items);
         $low = 0;
-        $high = count($items) - 1;
+        $high = count($items);
         $best = null;
         while ($low <= $high) {
             $mid = intdiv($low + $high, 2);
@@ -263,6 +248,38 @@ class AuditLogger
         unset($summary['items']);
         $summary['items_truncated'] = $already + count($items);
         return $this->encode($summary, self::SUMMARY_BUDGET_BYTES);
+    }
+
+    /**
+     * The summary with every entry, the strings of applied ones cut to the longest length that fits, or null when they
+     * do not fit even with every string cut. Tried in order: the strings other than the replaced value; every string
+     * to one shared length, so short ones stay whole; the replaced value alone, with the others cut to nothing.
+     *
+     * @param array<int|string, mixed> $summary
+     * @param list<mixed> $items
+     * @param int $already
+     * @return string|null
+     */
+    private function withAppliedValuesCut(array $summary, array $items, int $already): ?string
+    {
+        $longest = 0;
+        foreach ($items as $entry) {
+            $longest = max($longest, $this->trimmer->longestString($entry));
+        }
+        $fit = fn (int $limit, int $protectedLimit): ?string => $this->withLeadingItems(
+            $summary,
+            array_map(
+                fn (mixed $entry): mixed => $this->trimmer->isApplied($entry)
+                    ? $this->trimmer->trim($entry, $limit, $protectedLimit)
+                    : $entry,
+                $items
+            ),
+            count($items),
+            $already
+        );
+        return $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, PHP_INT_MAX))
+            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, $limit))
+            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit(0, $limit));
     }
 
     /**

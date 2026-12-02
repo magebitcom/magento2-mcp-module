@@ -12,7 +12,9 @@ namespace Magebit\Mcp\Model\AuditLog;
  * Cuts the long strings of one bulk item's audit entry (`{index, key, status, detail}`) so a large item is kept
  * shorter instead of being left out.
  *
- * A cut string becomes `{"__truncated__": true, "original_bytes": N, "head": "<first bytes>"}`. Strings under
+ * A cut string becomes `{"__truncated__": true, "original_bytes": N, "head": "<first bytes>"}`, unless that would
+ * take more bytes than the string itself, which is then kept whole: a lower limit never makes an entry longer, so
+ * callers can search for the longest limit that fits. Strings under
  * {@see self::PROTECTED_KEYS} (the value an item replaced, which nothing else records) have their own limit, so
  * callers can cut everything else first. Entries that are not arrays, and entries without a `detail` array, are
  * returned unchanged.
@@ -30,6 +32,11 @@ class ItemDetailTrimmer
     public const UNAPPLIED_MAX_BYTES = 255;
 
     public const PROTECTED_KEYS = ['previous'];
+
+    /**
+     * The encoding the audit summary is stored with, used to compare a string with its cut form.
+     */
+    private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
 
     /**
      * @param mixed $entry
@@ -92,11 +99,14 @@ class ItemDetailTrimmer
             if (strlen($value) <= $maxBytes) {
                 return $value;
             }
-            return [
+            $cut = [
                 '__truncated__' => true,
                 'original_bytes' => strlen($value),
                 'head' => mb_strcut($value, 0, max(0, $maxBytes), 'UTF-8'),
             ];
+            $whole = json_encode($value, self::JSON_FLAGS);
+            $marker = json_encode($cut, self::JSON_FLAGS);
+            return $whole !== false && $marker !== false && strlen($whole) <= strlen($marker) ? $value : $cut;
         }
         if (is_array($value)) {
             if (($value['__truncated__'] ?? null) === true && isset($value['head']) && is_string($value['head'])) {

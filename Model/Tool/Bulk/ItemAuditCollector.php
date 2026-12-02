@@ -109,11 +109,13 @@ class ItemAuditCollector
         }
         if ($applied && !$this->fits($size)) {
             $this->evictUnappliedFor($size);
-            if (!$this->fits($size) && !$this->shareRoomWith($entry)) {
-                $this->full = true;
-                $this->dropped++;
+            if (!$this->fits($size)) {
+                if (!$this->shareRoomWith($entry)) {
+                    $this->full = true;
+                    $this->dropped++;
+                }
+                return;
             }
-            return;
         }
         // +1 for the separating comma.
         if (!$this->fits($size)) {
@@ -153,10 +155,11 @@ class ItemAuditCollector
     }
 
     /**
-     * Keeps the new applied entry by lowering the string limits of every kept applied entry and the new one together:
-     * first the limit outside the replaced value, then the replaced value's own. Each lowering at least halves the
-     * limit it changes, so a long run lowers it only a few dozen times. False, with nothing changed, when the entries
-     * do not fit even with every string cut.
+     * Keeps the new applied entry by lowering the string limits of every kept applied entry and the new one together.
+     * Tried in order: the limit outside the replaced value; one shared limit for every string, so short ones stay
+     * whole; the replaced value's own limit, with the others cut to nothing. Each lowering at least halves the limit
+     * it changes, so a long run lowers it only a few dozen times. False, with nothing changed, when the entries do not
+     * fit even with every string cut.
      *
      * @param array{index: int, key: string|null, status: string, detail: array<string, mixed>} $entry
      * @return bool
@@ -170,32 +173,39 @@ class ItemAuditCollector
                 $longest = max($longest, $this->trimmer->longestString($kept));
             }
         }
-        $limit = $this->largestFitting($entries, min($longest, $this->halved($this->limit)), null);
-        if ($limit !== null) {
-            return $this->keep($entries, $limit, $this->protectedLimit);
+        $current = $this->limit ?? PHP_INT_MAX;
+        $phases = [
+            [$this->halved($this->limit), fn (int $limit): array => [$limit, $this->protectedLimit]],
+            [$this->halved($this->protectedLimit), static fn (int $limit): array => [min($limit, $current), $limit]],
+            [$this->halved($this->protectedLimit), static fn (int $limit): array => [0, $limit]],
+        ];
+        foreach ($phases as [$high, $limitsFor]) {
+            $found = $this->largestFitting($entries, min($longest, $high), $limitsFor);
+            if ($found !== null) {
+                [$limit, $protectedLimit] = $limitsFor($found);
+                return $this->keep($entries, $limit, $protectedLimit);
+            }
         }
-        $protectedLimit = $this->largestFitting($entries, min($longest, $this->halved($this->protectedLimit)), 0);
-        return $protectedLimit !== null && $this->keep($entries, 0, $protectedLimit);
+        return false;
     }
 
     /**
-     * The largest limit, at most the given one, under which the entries fit; null when none does. With $fixedLimit
-     * null the limit searched is the one outside the replaced value, otherwise the replaced value's own.
+     * The largest value in [0, $high] for which the entries fit under the limits $limitsFor gives for it (the limit
+     * outside the replaced value, and the replaced value's own); null when none does.
      *
      * @param list<array{index: int, key: string|null, status: string, detail: array<string, mixed>}> $entries
      * @param int $high
-     * @param int|null $fixedLimit
+     * @param callable(int): array{0: int, 1: int|null} $limitsFor
      * @return int|null
      */
-    private function largestFitting(array $entries, int $high, ?int $fixedLimit): ?int
+    private function largestFitting(array $entries, int $high, callable $limitsFor): ?int
     {
         $best = null;
         $low = 0;
         while ($low <= $high) {
             $mid = intdiv($low + $high, 2);
-            $bytes = $fixedLimit === null
-                ? $this->bytesOf($entries, $mid, $this->protectedLimit)
-                : $this->bytesOf($entries, $fixedLimit, $mid);
+            [$limit, $protectedLimit] = $limitsFor($mid);
+            $bytes = $this->bytesOf($entries, $limit, $protectedLimit);
             if ($bytes !== null && $bytes <= $this->maxBytes) {
                 $best = $mid;
                 $low = $mid + 1;
