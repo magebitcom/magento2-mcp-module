@@ -14,6 +14,7 @@ use Magebit\Mcp\Exception\OAuthException;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\TokenHasher;
 use Magebit\Mcp\Model\TokenRepository;
+use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\Framework\Exception\NoSuchEntityException;
 
 /**
@@ -118,7 +119,8 @@ class RefreshTokenRotator
         $this->assertClientStillAllowsAdmin($client, $oldAccessToken->getAdminUserId());
         $toolNames = $this->withinClientCap(
             $this->replayableToolNames($oldAccessToken->getScopes()),
-            $client->getAllowedTools()
+            $client->getAllowedTools(),
+            $oldAccessToken->getAllowWrites()
         );
 
         // CAS revoke. Lost race → another caller already rotated this refresh: the row they
@@ -200,14 +202,16 @@ class RefreshTokenRotator
 
     /**
      * The grant narrowed to what the client may grant now. A wildcard cap leaves it as it is; a literal cap turns a
-     * wildcard grant into the cap's registered tools and cuts a literal grant to the tools in both.
+     * wildcard grant into the cap's registered tools and cuts a literal grant to the tools in both. A grant without
+     * writes keeps no write tool, so the narrowed list (and the scope summarised from it) never exceeds its write flag.
      *
      * @param array<int, string>|null $toolNames
      * @param array<int, string> $clientCap
+     * @param bool $allowWrites
      * @return array<int, string>|null
      * @throws OAuthException When nothing is left.
      */
-    private function withinClientCap(?array $toolNames, array $clientCap): ?array
+    private function withinClientCap(?array $toolNames, array $clientCap, bool $allowWrites): ?array
     {
         if (ToolGrantResolver::isWildcard($clientCap)) {
             return $toolNames;
@@ -215,6 +219,9 @@ class RefreshTokenRotator
         $kept = $toolNames === null
             ? array_values(array_filter($clientCap, fn (string $name): bool => $this->toolRegistry->has($name)))
             : array_values(array_intersect($toolNames, $clientCap));
+        if (!$allowWrites) {
+            $kept = array_values(array_filter($kept, fn (string $name): bool => !$this->isWriteTool($name)));
+        }
         if ($kept === []) {
             throw new OAuthException(
                 'invalid_grant',
@@ -222,6 +229,19 @@ class RefreshTokenRotator
             );
         }
         return $kept;
+    }
+
+    /**
+     * @param string $name
+     * @return bool
+     */
+    private function isWriteTool(string $name): bool
+    {
+        try {
+            return $this->toolRegistry->get($name)->getWriteMode() === WriteMode::WRITE;
+        } catch (NoSuchEntityException) {
+            return false;
+        }
     }
 
     /**

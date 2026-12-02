@@ -27,6 +27,8 @@ use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\OAuth\AdminAuthorizationDecision;
 use Magebit\Mcp\Model\OAuth\AdminAuthorizationGate;
 use Magento\User\Model\User;
+use Magebit\Mcp\Api\ToolInterface;
+use Magebit\Mcp\Model\Tool\WriteMode;
 use PHPUnit\Framework\TestCase;
 
 class RefreshTokenRotatorTest extends TestCase
@@ -726,7 +728,8 @@ class RefreshTokenRotatorTest extends TestCase
         AccessTokenIssuer $issuer,
         ?RefreshTokenRepository $refreshRepo = null,
         ?TokenRepository $tokenRepo = null,
-        ?array $offered = null
+        ?array $offered = null,
+        bool $allowWrites = true
     ): RefreshTokenRotator {
         $hasher = $this->createMock(TokenHasher::class);
         $hasher->method('hash')->willReturn('h');
@@ -745,7 +748,7 @@ class RefreshTokenRotatorTest extends TestCase
         $accessToken = $this->createMock(Token::class);
         $accessToken->method('getId')->willReturn(99);
         $accessToken->method('getAdminUserId')->willReturn(42);
-        $accessToken->method('getAllowWrites')->willReturn(true);
+        $accessToken->method('getAllowWrites')->willReturn($allowWrites);
         $accessToken->method('getScopes')->willReturn($scopes);
         $accessToken->method('getOfferedTools')->willReturn($offered);
 
@@ -796,6 +799,14 @@ class RefreshTokenRotatorTest extends TestCase
         $registry->method('has')->willReturnCallback(
             static fn (string $name): bool => in_array($name, $names, true)
         );
+        $registry->method('get')->willReturnCallback(function (string $name): ToolInterface {
+            $tool = $this->createMock(ToolInterface::class);
+            $tool->method('getName')->willReturn($name);
+            $tool->method('getWriteMode')->willReturn(
+                $name === 'system.cache.flush' ? WriteMode::WRITE : WriteMode::READ
+            );
+            return $tool;
+        });
         return $registry;
     }
 
@@ -830,6 +841,57 @@ class RefreshTokenRotatorTest extends TestCase
             ->willReturn($this->issuedPair());
 
         $this->rotatorForScopes(null, ['catalog.product.list'], $issuer)->rotate('presented', 7);
+    }
+
+    public function testARefreshOfAReadOnlyWildcardGrantKeepsOnlyReadToolsOfALiteralCap(): void
+    {
+        $this->clientCap = ['catalog.product.list', 'system.cache.flush'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorForScopes(
+            null,
+            ['catalog.product.list', 'system.cache.flush'],
+            $issuer,
+            null,
+            null,
+            null,
+            false
+        )->rotate('presented', 7);
+    }
+
+    public function testARefreshOfAReadOnlyGrantKeepsNoWriteToolOfItsOwnList(): void
+    {
+        $this->clientCap = ['catalog.product.list', 'system.cache.flush'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorForScopes(
+            ['catalog.product.list', 'system.cache.flush'],
+            ['catalog.product.list', 'system.cache.flush'],
+            $issuer,
+            null,
+            null,
+            null,
+            false
+        )->rotate('presented', 7);
+    }
+
+    public function testARefreshOfAReadOnlyGrantIsRefusedWhenTheCapHasOnlyWriteTools(): void
+    {
+        $this->clientCap = ['system.cache.flush'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::never())->method('revoke');
+
+        $this->expectException(OAuthException::class);
+        $this->rotatorForScopes(null, ['system.cache.flush'], $issuer, $refreshRepo, null, null, false)
+            ->rotate('presented', 7);
     }
 
     public function testRefreshIsRefusedWhenTheClientNoLongerAllowsAnyGrantedTool(): void
