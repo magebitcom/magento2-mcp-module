@@ -11,6 +11,7 @@ namespace Magebit\Mcp\Model\OAuth;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Exception\OAuthException;
+use Magebit\Mcp\Model\Auth\AdminLock;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\TokenHasher;
 use Magebit\Mcp\Model\TokenRepository;
@@ -195,6 +196,17 @@ class RefreshTokenRotator
             $admin = $this->adminUserLookup->getById($adminUserId);
         } catch (NoSuchEntityException) {
             throw new OAuthException('invalid_grant', 'The admin user of this connection no longer exists.');
+        }
+        // Refused, not revoked: like a personal token, the connection works again once the admin user is
+        // reactivated or the lock has passed.
+        if ((int) $admin->getIsActive() !== 1) {
+            throw new OAuthException('invalid_grant', 'The admin user of this connection is inactive.');
+        }
+        if (AdminLock::isLocked($admin)) {
+            throw new OAuthException(
+                'invalid_grant',
+                'The admin user of this connection is locked; try again once the lock has passed.'
+            );
         }
         if (!$this->adminAuthorizationGate->decide($client, $admin)->isAllowed()) {
             throw new OAuthException(

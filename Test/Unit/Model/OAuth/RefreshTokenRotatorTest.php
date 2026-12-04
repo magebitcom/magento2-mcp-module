@@ -817,6 +817,10 @@ class RefreshTokenRotatorTest extends TestCase
 
     private bool $gateAllows = true;
 
+    private int $adminActive = 1;
+
+    private ?string $adminLockExpires = null;
+
     public function testRefreshNarrowsALiteralGrantToTheClientsCurrentCap(): void
     {
         $this->clientCap = ['catalog.product.list'];
@@ -952,6 +956,57 @@ class RefreshTokenRotatorTest extends TestCase
         )->rotate('presented', 7);
     }
 
+    public function testRefreshIsRefusedWhileTheAdminIsInactive(): void
+    {
+        $this->adminActive = 0;
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::never())->method('revoke');
+
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('inactive');
+        $this->rotatorForScopes(['catalog.product.list'], ['catalog.product.list'], $issuer, $refreshRepo)->rotate('presented', 7);
+    }
+
+    public function testRefreshIsRefusedWhileTheAdminIsLocked(): void
+    {
+        $this->adminLockExpires = gmdate('Y-m-d H:i:s', time() + 600);
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::never())->method('revoke');
+
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('locked');
+        $this->rotatorForScopes(['catalog.product.list'], ['catalog.product.list'], $issuer, $refreshRepo)->rotate('presented', 7);
+    }
+
+    /**
+     * A lock is temporary: the refresh refused during it is left as it was and works once the lock has passed.
+     *
+     * @return void
+     */
+    public function testTheSameRefreshWorksAgainOnceTheLockHasPassed(): void
+    {
+        $this->adminLockExpires = gmdate('Y-m-d H:i:s', time() + 600);
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')->willReturn($this->issuedPair());
+        $refreshRepo = $this->createMock(RefreshTokenRepository::class);
+        $refreshRepo->expects(self::once())->method('revoke')->with(33)->willReturn(true);
+        $rotator = $this->rotatorForScopes(['catalog.product.list'], ['catalog.product.list'], $issuer, $refreshRepo);
+
+        try {
+            $rotator->rotate('presented', 7);
+            self::fail('A refresh for a locked admin was not refused.');
+        } catch (OAuthException) {
+            // Refused while the lock lasts.
+        }
+        $this->adminLockExpires = gmdate('Y-m-d H:i:s', time() - 60);
+
+        self::assertSame('new-access', $rotator->rotate('presented', 7)->accessToken);
+    }
+
     public function testRefreshIsRefusedWhenTheClientNoLongerAllowsTheAdmin(): void
     {
         $this->gateAllows = false;
@@ -971,8 +1026,13 @@ class RefreshTokenRotatorTest extends TestCase
      */
     private function adminLookup(): AdminUserLookup
     {
+        $admin = $this->createMock(User::class);
+        $admin->method('getIsActive')->willReturnCallback(fn (): int => $this->adminActive);
+        $admin->method('getData')->willReturnCallback(
+            fn (string $key = ''): mixed => $key === 'lock_expires' ? $this->adminLockExpires : null
+        );
         $lookup = $this->createMock(AdminUserLookup::class);
-        $lookup->method('getById')->willReturn($this->createMock(User::class));
+        $lookup->method('getById')->willReturn($admin);
         return $lookup;
     }
 
