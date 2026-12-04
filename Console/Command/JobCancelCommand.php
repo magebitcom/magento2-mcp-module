@@ -77,11 +77,14 @@ class JobCancelCommand extends Command
             }
         }
 
+        // --all-open reads the jobs in pages as it goes, so they are counted here.
+        $processed = 0;
         foreach ($jobs as $job) {
             $outcome = $this->jobCanceller->cancelJob($job);
             $output->writeln(sprintf('%s: %s', $job->getJobId(), $this->describe($job, $outcome)));
+            $processed++;
         }
-        $output->writeln(sprintf('%d job(s) processed.', count($jobs)));
+        $output->writeln(sprintf('%d job(s) processed.', $processed));
         return $failed ? Command::FAILURE : Command::SUCCESS;
     }
 

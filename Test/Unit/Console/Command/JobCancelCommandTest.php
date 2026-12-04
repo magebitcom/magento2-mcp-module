@@ -43,7 +43,11 @@ class JobCancelCommandTest extends TestCase
     {
         $jobs = [$this->job('q1', JobInterface::STATE_QUEUED), $this->job('r1', JobInterface::STATE_RUNNING)];
         $repo = $this->createMock(JobRepository::class);
-        $repo->expects(self::once())->method('listOpen')->willReturn($jobs);
+        $repo->expects(self::once())->method('listOpen')->willReturnCallback(
+            static function () use ($jobs): \Generator {
+                yield from $jobs;
+            }
+        );
         $canceller = $this->createMock(JobCanceller::class);
         $canceller->expects(self::exactly(2))->method('cancelJob')->willReturn(JobCanceller::OUTCOME_CANCELLED);
 

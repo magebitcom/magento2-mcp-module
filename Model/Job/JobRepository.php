@@ -83,6 +83,11 @@ class JobRepository
     ];
 
     /**
+     * Open jobs read per query by {@see self::listOpen()}; each queued one carries its stored items.
+     */
+    public const OPEN_PAGE_SIZE = 50;
+
+    /**
      * What cancelling a job needs to mark its items ({@see JobCanceller}, {@see JobItemKeys}): the revoke cleanup
      * and {@see self::listOpen()}.
      */
@@ -635,19 +640,35 @@ class JobRepository
     }
 
     /**
-     * Every queued or running job, for an operator cancelling all of them (`magebit:mcp:job:cancel --all-open`),
-     * with the stored items, so the cancellation records the key of each item not yet run.
+     * Every queued or running job, for an operator cancelling all of them (`magebit:mcp:job:cancel --all-open`), read
+     * in pages of $pageSize by `entity_id`. A queued job comes with its stored items, so its cancellation records the
+     * key of each item not yet run; a running job comes without them, as it stops on its own and marks its own items.
      *
-     * @return list<JobInterface>
+     * @param int $pageSize
+     * @return \Generator<int, JobInterface>
      */
-    public function listOpen(): array
+    public function listOpen(int $pageSize = self::OPEN_PAGE_SIZE): \Generator
     {
         $connection = $this->connection();
-        $select = $connection->select()
-            ->from($this->resource->getMainTable(), self::CLEANUP_COLUMNS)
-            ->where('state IN (?)', [JobInterface::STATE_QUEUED, JobInterface::STATE_RUNNING])
-            ->order('entity_id ASC');
-        return $this->hydrate($connection->fetchAll($select));
+        $columns = array_values(array_diff(self::CLEANUP_COLUMNS, ['items_json']));
+        $columns['items_json'] = new Expression(
+            $connection->quoteInto('CASE WHEN state = ? THEN items_json END', JobInterface::STATE_QUEUED)
+        );
+        $afterId = 0;
+        do {
+            $select = $connection->select()
+                ->from($this->resource->getMainTable(), $columns)
+                ->where('state IN (?)', [JobInterface::STATE_QUEUED, JobInterface::STATE_RUNNING])
+                ->where('entity_id > ?', $afterId)
+                ->order('entity_id ASC')
+                ->limit($pageSize);
+            $rows = $connection->fetchAll($select);
+            foreach ($this->hydrate($rows) as $index => $job) {
+                $entityId = $rows[$index]['entity_id'] ?? null;
+                $afterId = is_numeric($entityId) ? (int) $entityId : $afterId;
+                yield $job;
+            }
+        } while (count($rows) === $pageSize);
     }
 
     /**
