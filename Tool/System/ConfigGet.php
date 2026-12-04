@@ -8,8 +8,12 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Tool\System;
 
+use Magebit\Mcp\Api\ContextualAclAwareInterface;
 use Magebit\Mcp\Api\ToolInterface;
 use Magebit\Mcp\Api\ToolResultInterface;
+use Magebit\Mcp\Api\UnderlyingAclAwareInterface;
+use Magebit\Mcp\Exception\ForbiddenException;
+use Magebit\Mcp\Model\Config\ConfigReadAcl;
 use Magebit\Mcp\Model\Config\SensitiveFieldGuard;
 use Magebit\Mcp\Model\Tool\Schema\Builder\StringBuilder;
 use Magebit\Mcp\Model\Tool\Schema\Schema;
@@ -21,11 +25,14 @@ use Magento\Store\Model\ScopeInterface;
 
 /**
  * MCP tool `system.config.get` — read a single `core_config_data` path.
- * Rejects encrypted / `password` / `obscure` system.xml fields and, for
- * paths without a system.xml entry, any that hit a sensitive-keyword
- * blocklist; rejected reads return `forbidden=true` instead of the value.
+ *
+ * Reads what the admin panel would show the role: `Magento_Config::config` plus the `<resource>` of every
+ * section that declares a field storing the path ({@see ConfigReadAcl}). A path no field declares, or one in a
+ * section without a resource, is refused with `-32004`; those are the `[]` answers of the contextual resolver.
+ * Encrypted / `password` / `obscure` fields and paths that hit the sensitive-keyword list return
+ * `forbidden=true` instead of the value.
  */
-class ConfigGet implements ToolInterface
+class ConfigGet implements ToolInterface, UnderlyingAclAwareInterface, ContextualAclAwareInterface
 {
     public const TOOL_NAME = 'system.config.get';
     public const ACL_RESOURCE = 'Magebit_Mcp::tool_system_config_get';
@@ -33,10 +40,12 @@ class ConfigGet implements ToolInterface
     /**
      * @param ScopeConfigInterface $scopeConfig
      * @param SensitiveFieldGuard $sensitiveFieldGuard
+     * @param ConfigReadAcl $readAcl
      */
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
-        private readonly SensitiveFieldGuard $sensitiveFieldGuard
+        private readonly SensitiveFieldGuard $sensitiveFieldGuard,
+        private readonly ConfigReadAcl $readAcl
     ) {
     }
 
@@ -64,9 +73,10 @@ class ConfigGet implements ToolInterface
         return 'Fetch a single Magento system-configuration value by its '
             . 'slash-separated path (e.g. `general/store_information/name` '
             . 'or `web/secure/base_url`). Optionally scope the read to a '
-            . 'specific website or store. Encrypted / password-backed '
-            . 'fields are refused with a `FORBIDDEN_FIELD` marker — use '
-            . 'the admin UI or CLI for those.';
+            . 'specific website or store. Only settings shown in Stores > '
+            . 'Configuration can be read, and only in sections the admin '
+            . 'role may open. Encrypted / password-backed fields are '
+            . 'refused with `forbidden: true` — use the admin UI or CLI for those.';
     }
 
     /**
@@ -97,6 +107,28 @@ class ConfigGet implements ToolInterface
     public function getAclResource(): string
     {
         return self::ACL_RESOURCE;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function getUnderlyingAclResource(): ?string
+    {
+        return 'Magento_Config::config';
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function getContextualAclResources(array $arguments): array
+    {
+        $rawPath = $arguments['path'] ?? null;
+        if (!is_string($rawPath) || $rawPath === '') {
+            return [];
+        }
+        // Null (undeclared path, or a section without a resource) is refused in execute(). An error is not caught:
+        // the caller refuses a call whose section permission cannot be resolved.
+        return $this->readAcl->resourcesFor($rawPath) ?? [];
     }
 
     /**
@@ -156,6 +188,17 @@ class ConfigGet implements ToolInterface
                     'forbidden' => true,
                     'reason' => $reason,
                 ]
+            );
+        }
+
+        if ($this->readAcl->resourcesFor($path) === null) {
+            throw new ForbiddenException(
+                (string) __(
+                    'Path "%1" cannot be read over MCP: it is not a setting shown in Stores > Configuration '
+                    . 'under a section with an admin permission.',
+                    $path
+                ),
+                ['reason' => 'path_not_declared', 'path' => $path]
             );
         }
 

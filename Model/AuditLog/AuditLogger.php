@@ -16,14 +16,20 @@ use Throwable;
 
 /**
  * Writes one row to `magebit_mcp_audit_log` via a raw INSERT — no repository, no model
- * events, and storage errors are swallowed so a failed write never 500s the request.
- * {@see PiiRedactor} runs as a last-line defense and the JSON payload is byte-capped to
- * prevent log-column DoS.
+ * events, and storage errors never 500s the request. {@see PiiRedactor} runs as a last-line
+ * defense and the JSON payload is byte-capped to prevent log-column DoS.
+ *
+ * Both JSON columns hold valid JSON whatever the size of the payload: one over its budget is stored
+ * as the envelope `{"__truncated__": true, "original_bytes": N, "head": "<start of the encoded JSON>"}`.
+ * If the insert still fails, the row is written again with both payload columns replaced by
+ * `{"__dropped__": true}`, and the failure is logged at error level with the request id.
  */
 class AuditLogger
 {
     private const TABLE = 'magebit_mcp_audit_log';
     private const MAX_JSON_BYTES = 4096;
+    private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+    private const DROPPED_PAYLOAD = '{"__dropped__":true}';
 
     /**
      * @param ResourceConnection $resourceConnection
@@ -45,11 +51,29 @@ class AuditLogger
      */
     public function write(AuditContext $context): void
     {
+        $row = null;
         try {
-            $this->doWrite($context);
+            $row = $this->buildRow($context);
+            $this->insert($row);
+            return;
         } catch (Throwable $e) {
-            $this->logger->error('MCP audit log write failed.', [
+            $this->logger->error('MCP audit log write failed; retrying without the payload.', [
                 'exception' => $e,
+                'request_id' => $this->serializeRequestId($context->requestId),
+                'method' => $context->method,
+                'tool' => $context->toolName,
+            ]);
+        }
+
+        try {
+            $row ??= $this->buildRow($context, false);
+            $row[AuditEntryInterface::ARGUMENTS_JSON] = self::DROPPED_PAYLOAD;
+            $row[AuditEntryInterface::RESULT_SUMMARY_JSON] = self::DROPPED_PAYLOAD;
+            $this->insert($row);
+        } catch (Throwable $e) {
+            $this->logger->error('MCP audit log write failed; no audit row was written.', [
+                'exception' => $e,
+                'request_id' => $this->serializeRequestId($context->requestId),
                 'method' => $context->method,
                 'tool' => $context->toolName,
             ]);
@@ -57,14 +81,25 @@ class AuditLogger
     }
 
     /**
-     * @param AuditContext $context
+     * @param array<string, mixed> $row
      * @return void
      */
-    private function doWrite(AuditContext $context): void
+    private function insert(array $row): void
     {
-        $connection = $this->resourceConnection->getConnection();
+        $this->resourceConnection->getConnection()->insert(
+            $this->resourceConnection->getTableName(self::TABLE),
+            $row
+        );
+    }
 
-        $row = [
+    /**
+     * @param AuditContext $context
+     * @param bool $withPayload
+     * @return array<string, mixed>
+     */
+    private function buildRow(AuditContext $context, bool $withPayload = true): array
+    {
+        return [
             AuditEntryInterface::TOKEN_ID => $context->tokenId,
             AuditEntryInterface::ADMIN_USER_ID => $context->adminUserId,
             AuditEntryInterface::REQUEST_ID => $this->serializeRequestId($context->requestId),
@@ -72,8 +107,10 @@ class AuditLogger
             AuditEntryInterface::METHOD => $context->method,
             AuditEntryInterface::TOOL_NAME => $context->toolName,
             AuditEntryInterface::PROMPT_NAME => $context->promptName,
-            AuditEntryInterface::ARGUMENTS_JSON => $this->encodeArguments($context->arguments),
-            AuditEntryInterface::RESULT_SUMMARY_JSON => $this->encodeSummary($context->resultSummary),
+            AuditEntryInterface::ARGUMENTS_JSON => $withPayload ? $this->encodeArguments($context->arguments) : null,
+            AuditEntryInterface::RESULT_SUMMARY_JSON => $withPayload
+                ? $this->encodeSummary($context->resultSummary)
+                : null,
             AuditEntryInterface::RESPONSE_STATUS => $context->responseStatus !== ''
                 ? $context->responseStatus
                 : AuditEntryInterface::STATUS_OK,
@@ -83,8 +120,6 @@ class AuditLogger
             AuditEntryInterface::USER_AGENT => $this->truncate($context->userAgent, 255),
             AuditEntryInterface::CREATED_AT => $this->dateTime->gmtDate(),
         ];
-
-        $connection->insert($this->resourceConnection->getTableName(self::TABLE), $row);
     }
 
     /**
@@ -129,14 +164,48 @@ class AuditLogger
      */
     private function encode(array $data): ?string
     {
-        $encoded = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $encoded = json_encode($data, self::JSON_FLAGS);
         if ($encoded === false) {
             return null;
         }
         if (strlen($encoded) > self::MAX_JSON_BYTES) {
-            return substr($encoded, 0, self::MAX_JSON_BYTES - 20) . '..."__truncated__"';
+            return $this->truncationEnvelope($encoded, self::MAX_JSON_BYTES);
         }
         return $encoded;
+    }
+
+    /**
+     * A valid-JSON stand-in for a payload over its budget, holding the start of the encoded payload as a string.
+     *
+     * The head starts at all the room left and shrinks until the envelope fits. Every byte removed from the head
+     * removes one or two bytes of output (`"` and `\` are the only characters left to escape in already-encoded
+     * JSON; multibyte characters stay as they are), so each round removes half the overshoot, rounded up.
+     * `mb_strcut` never splits a UTF-8 character.
+     *
+     * @param string $encoded
+     * @param int $budget
+     * @return string|null
+     */
+    private function truncationEnvelope(string $encoded, int $budget): ?string
+    {
+        $envelope = ['__truncated__' => true, 'original_bytes' => strlen($encoded), 'head' => ''];
+        $empty = json_encode($envelope, self::JSON_FLAGS);
+        if ($empty === false) {
+            return null;
+        }
+        $headBytes = max(0, $budget - strlen($empty));
+        while (true) {
+            $envelope['head'] = mb_strcut($encoded, 0, $headBytes, 'UTF-8');
+            $result = json_encode($envelope, self::JSON_FLAGS);
+            if ($result === false) {
+                return null;
+            }
+            if (strlen($result) <= $budget || $headBytes === 0) {
+                return $result;
+            }
+            $overshoot = strlen($result) - $budget;
+            $headBytes = max(0, min($headBytes, strlen($envelope['head'])) - intdiv($overshoot + 1, 2));
+        }
     }
 
     /**

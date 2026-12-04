@@ -154,6 +154,8 @@ class Save extends Action implements HttpPostActionInterface
         $wasDisabled = $client->isDisabled();
 
         try {
+            // The same rules as for a new client.
+            $this->issuer->assertRedirectUrisValid($redirectUris);
             $client->setName($name);
             $client->setRedirectUris($redirectUris);
             $client->setAllowedTools($allowedTools);

@@ -274,13 +274,14 @@ bin/magento cache:flush config
 
 Five separate admin-role permissions gate the module so a token-manager role need not see the audit log and vice versa:
 
-- `Magebit_Mcp::mcp_tokens` — create, list, revoke and delete bearer tokens
+- `Magebit_Mcp::mcp_tokens` — create bearer tokens for your own admin user; list, revoke and delete any admin's tokens
+  - `Magebit_Mcp::mcp_tokens_other_admins` — also create bearer tokens for other admin users. Even with it, the admin panel only creates a token for an admin user whose permissions the signed-in admin holds too, so a token never carries a permission its creator does not have. Without it the admin-user dropdown and the permission tree show only your own user. (`magebit:mcp:token:create` on the command line is not restricted: shell access is already full trust.)
 - `Magebit_Mcp::mcp_oauth_clients` — manage OAuth clients
 - `Magebit_Mcp::mcp_audit` — view the audit log
 - `Magebit_Mcp::mcp_tool_management` — enable and disable individual tools, see [Managing tools](#managing-tools)
 - `Magebit_Mcp::config` — change settings under *Stores → Configuration → Magebit → MCP Server*
 
-Each MCP tool is also gated by its own admin-role permission under `Magebit_Mcp::tools`. Restrict admins to the subset they should be able to drive.
+Each MCP tool is also gated by its own admin-role permission under `Magebit_Mcp::tools`. Restrict admins to the subset they should be able to drive. MCP permission checks give the answer the admin panel gives the same admin user, including extensions that change it (with Hyvä Advanced Admin Permissions: every role the user holds, restrictive roles and expiring grants).
 
 ## Managing tools
 
@@ -314,7 +315,7 @@ Password, encrypted and obscured fields are refused as well, as are file- and im
 
 **Not everything in `core_config_data` is writable, by design.** A stock install declares roughly 11,000 field paths and the gates above refuse the great majority of them, whatever the allowlist says: most store their value under a different `<config_path>`, are not declared in `system.xml` at all, or are a password, an obscured value or a file upload. Allowlisting such a path does not help — the refusal is not the allowlist's. The most common surprise is the `design/*` family (`design/header/logo_alt`, `design/head/default_title`, …): those are Design Configuration entries under *Content → Design → Configuration*, not `system.xml` fields, so they are refused as undeclared. Use the admin UI for them.
 
-**Reading is a separate, wider surface.** `system.config.get` returns the *effective* value, merged from `config.xml` module defaults, so a path with no `core_config_data` row still reports a value. Reading the same path straight from the database, or with `bin/magento config:show`, returns nothing — that difference is expected and does not mean the setting is unset.
+**Reading follows the admin panel.** `system.config.get` reads only settings that a field under *Stores → Configuration* stores, and needs what the admin panel needs to show them: the `Magento_Config::config` permission plus the permission of the configuration section that declares the field (every such section, when several fields store the same path). A path no field declares, or one in a section without a permission, is refused with `-32004`, as is a path outside the role's sections. Values whose field is a password or encrypted, or whose path looks like a credential (`password`, `secret`, `token`, `bearer`, `credential`, `license`, a last segment `key` or `…_key`, and similar), come back as `forbidden: true`. It returns the *effective* value, merged from `config.xml` module defaults, so a path with no `core_config_data` row still reports a value. Reading the same path straight from the database, or with `bin/magento config:show`, returns nothing — that difference is expected and does not mean the setting is unset.
 
 ## Connecting an AI agent
 
@@ -376,7 +377,7 @@ bin/magento magebit:mcp:oauth:client:rotate-secret <id> [--revoke-tokens]
 bin/magento magebit:mcp:oauth:client:delete <id> [--keep-tokens]
 ```
 
-Two things worth knowing about revocation. Disabling a client blocks new grants, and the access tokens it already issued are refused on their next request because `/mcp` checks the client's disabled flag; `set-status --disabled` also revokes them, so they stay dead if the client is enabled again. Deleting a client, from the admin panel or the CLI, revokes its access tokens first, because the foreign key only clears the token's link to the client and would otherwise leave the token working. Only the CLI's `delete --keep-tokens` skips this and leaves them valid until they expire.
+Worth knowing about refresh and revocation. A refresh applies the client's current settings: when an admin narrows the client's tools or its allowed admin users, the next refresh narrows the connection's tools to match (it never widens them) or is refused with `invalid_grant` when nothing is left or the admin is no longer allowed. Revoking an OAuth access token, by any path (the admin grid or mass action, `magebit:mcp:token:revoke`, a client-wide revoke, or the `rotate` re-authorisation behaviour), ends the connection: the refresh token paired with it is refused with `invalid_grant`, also after the client is enabled again or its secret is rotated, so the client has to re-authorise. Disabling a client blocks new grants, and the access tokens it already issued are refused on their next request because `/mcp` checks the client's disabled flag; `set-status --disabled` also revokes them, so they stay dead if the client is enabled again. Deleting a client, from the admin panel or the CLI, revokes its access tokens first, because the foreign key only clears the token's link to the client and would otherwise leave the token working. Only the CLI's `delete --keep-tokens` skips this and leaves them valid until they expire.
 
 The module exposes:
 

@@ -88,6 +88,7 @@ class ConfigStructureWiringTest extends TestCase
         return [
             'sensitive field guard' => ['Magebit\Mcp\Model\Config\SensitiveFieldGuard'],
             'config path writer' => ['Magebit\Mcp\Model\Config\ConfigPathWriter'],
+            'config read acl' => ['Magebit\Mcp\Model\Config\ConfigReadAcl'],
         ];
     }
 

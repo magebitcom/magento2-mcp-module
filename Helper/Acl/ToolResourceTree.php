@@ -14,6 +14,7 @@ use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Util\ToolDomain;
 use Magento\Framework\Acl\AclResource\ProviderInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\User\Model\User;
 
 class ToolResourceTree
 {
@@ -41,7 +42,7 @@ class ToolResourceTree
      */
     public function build(?int $adminUserId): array
     {
-        return $this->buildTree($this->resolveAclRole($adminUserId), allowAll: false);
+        return $this->buildTree($this->resolveUser($adminUserId), allowAll: false);
     }
 
     /**
@@ -53,11 +54,11 @@ class ToolResourceTree
     }
 
     /**
-     * @param string|null $aclRole
+     * @param User|null $user
      * @param bool $allowAll
      * @return array<int, array<string, mixed>>
      */
-    private function buildTree(?string $aclRole, bool $allowAll): array
+    private function buildTree(?User $user, bool $allowAll): array
     {
         $toolsNode = $this->locateToolsNode($this->resourceProvider->getAclResources());
         if ($toolsNode === null) {
@@ -85,7 +86,7 @@ class ToolResourceTree
             $hasOwnChildren = !empty($child['children']) && is_array($child['children']);
 
             if ($toolName === null || $hasOwnChildren) {
-                $standalone[] = $this->mapNode($child, $aclRole, $allowAll);
+                $standalone[] = $this->mapNode($child, $user, $allowAll);
                 continue;
             }
 
@@ -99,7 +100,7 @@ class ToolResourceTree
                     'children' => [],
                 ];
             }
-            $groups[$groupKey]['children'][] = $this->mapNode($child, $aclRole, $allowAll);
+            $groups[$groupKey]['children'][] = $this->mapNode($child, $user, $allowAll);
         }
 
         ksort($groups);
@@ -169,16 +170,16 @@ class ToolResourceTree
 
     /**
      * @param array<string, mixed> $node
-     * @param string|null $aclRole
+     * @param User|null $user
      * @param bool $allowAll
      * @return array<string, mixed>
      */
-    private function mapNode(array $node, ?string $aclRole, bool $allowAll): array
+    private function mapNode(array $node, ?User $user, bool $allowAll): array
     {
         $id = isset($node['id']) && is_scalar($node['id']) ? (string) $node['id'] : '';
         $title = isset($node['title']) && is_scalar($node['title']) ? (string) $node['title'] : $id;
 
-        $isAllowed = $allowAll || $this->isAllowedForRole($aclRole, $id);
+        $isAllowed = $allowAll || ($user !== null && $this->aclChecker->isAllowed($user, $id));
 
         $item = [
             'id' => $id,
@@ -190,7 +191,7 @@ class ToolResourceTree
             'a_attr' => $isAllowed
                 ? new \stdClass()
                 : [
-                    'title' => $aclRole !== null
+                    'title' => $user !== null
                         ? (string) __(
                             'The selected admin user\'s role does not include this scope. '
                             . 'Update the admin user\'s role first.'
@@ -206,7 +207,7 @@ class ToolResourceTree
                     continue;
                 }
                 /** @var array<string, mixed> $child */
-                $children[] = $this->mapNode($child, $aclRole, $allowAll);
+                $children[] = $this->mapNode($child, $user, $allowAll);
             }
             $item['children'] = $children;
         }
@@ -216,9 +217,9 @@ class ToolResourceTree
 
     /**
      * @param int|null $adminUserId
-     * @return string|null
+     * @return User|null
      */
-    private function resolveAclRole(?int $adminUserId): ?string
+    private function resolveUser(?int $adminUserId): ?User
     {
         if ($adminUserId === null || $adminUserId <= 0) {
             return null;
@@ -228,17 +229,6 @@ class ToolResourceTree
         } catch (NoSuchEntityException) {
             return null;
         }
-        $role = $user->getAclRole();
-        return $role !== '' ? $role : null;
-    }
-
-    /**
-     * @param string|null $aclRole
-     * @param string $resourceId
-     * @return bool
-     */
-    private function isAllowedForRole(?string $aclRole, string $resourceId): bool
-    {
-        return $aclRole === null ? false : $this->aclChecker->isAllowedForRole($aclRole, $resourceId);
+        return (string) $user->getAclRole() !== '' ? $user : null;
     }
 }

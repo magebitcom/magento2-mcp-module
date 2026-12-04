@@ -79,7 +79,7 @@ class ToolResourceTreeTest extends TestCase
     {
         $this->resourceProvider->method('getAclResources')->willReturn($this->fixtureResources());
         $this->primeAdmin(42, 'role-1');
-        $this->aclChecker->method('isAllowedForRole')->willReturn(true);
+        $this->aclChecker->method('isAllowed')->willReturn(true);
 
         $tree = $this->helper->build(42);
 
@@ -105,8 +105,8 @@ class ToolResourceTreeTest extends TestCase
     {
         $this->resourceProvider->method('getAclResources')->willReturn($this->fixtureResources());
         $this->primeAdmin(42, 'role-1');
-        $this->aclChecker->method('isAllowedForRole')->willReturnCallback(
-            static fn (string $role, string $resource): bool
+        $this->aclChecker->method('isAllowed')->willReturnCallback(
+            static fn (User $user, string $resource): bool
                 => $resource === 'Magebit_Mcp::tool_system_store_list'
         );
 
@@ -128,7 +128,7 @@ class ToolResourceTreeTest extends TestCase
     {
         $this->resourceProvider->method('getAclResources')->willReturn($this->fixtureResources());
         $this->adminUserLookup->expects($this->never())->method('getById');
-        $this->aclChecker->expects($this->never())->method('isAllowedForRole');
+        $this->aclChecker->expects($this->never())->method('isAllowed');
 
         $tree = $this->helper->build(null);
         $byId = $this->indexLeavesById($tree);
@@ -144,7 +144,7 @@ class ToolResourceTreeTest extends TestCase
     {
         $this->resourceProvider->method('getAclResources')->willReturn($this->fixtureResources());
         $this->primeAdmin(7, 'role-1');
-        $this->aclChecker->method('isAllowedForRole')->willReturn(false);
+        $this->aclChecker->method('isAllowed')->willReturn(false);
 
         $tree = $this->helper->build(7);
         $leafIds = array_keys($this->indexLeavesById($tree));

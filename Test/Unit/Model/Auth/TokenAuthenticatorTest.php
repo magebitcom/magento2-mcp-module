@@ -156,6 +156,48 @@ class TokenAuthenticatorTest extends TestCase
         $this->authenticator->authenticate('Bearer abc');
     }
 
+    /**
+     * @return array<string, array{0: string|null, 1: bool}>
+     */
+    public static function lockProvider(): array
+    {
+        return [
+            'locked until tomorrow' => [gmdate('Y-m-d H:i:s', time() + 86400), true],
+            'lock expired an hour ago' => [gmdate('Y-m-d H:i:s', time() - 3600), false],
+            'never locked' => [null, false],
+        ];
+    }
+
+    /**
+     * @dataProvider lockProvider
+     * @param string|null $lockExpires
+     * @param bool $refused
+     * @return void
+     */
+    public function testALockedAdminAccountIsRefusedWhileTheLockLasts(?string $lockExpires, bool $refused): void
+    {
+        $this->tokenHasher->method('hash')->willReturn('h');
+        $token = $this->createMock(Token::class);
+        $token->method('isRevoked')->willReturn(false);
+        $token->method('isExpired')->willReturn(false);
+        $token->method('getAdminUserId')->willReturn(42);
+        $token->method('getOAuthClientId')->willReturn(null);
+        $this->tokenRepository->method('getByHash')->willReturn($token);
+
+        $user = $this->createMock(User::class);
+        $user->method('getIsActive')->willReturn(1);
+        $user->method('getData')->willReturnCallback(
+            static fn (string $key = ''): mixed => $key === 'lock_expires' ? $lockExpires : null
+        );
+        $this->adminUserLookup->method('getById')->willReturn($user);
+
+        if ($refused) {
+            $this->expectException(UnauthorizedException::class);
+        }
+        $context = $this->authenticator->authenticate('Bearer abc');
+        self::assertSame($user, $context->adminUser);
+    }
+
     public function testRejectsDeletedAdmin(): void
     {
         $this->tokenHasher->method('hash')->willReturn('h');

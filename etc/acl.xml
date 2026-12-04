@@ -6,7 +6,10 @@
             <resource id="Magento_Backend::admin">
                 <resource id="Magento_Backend::system">
                     <resource id="Magebit_Mcp::mcp" title="MCP" sortOrder="200">
-                        <resource id="Magebit_Mcp::mcp_tokens" title="MCP Connections" sortOrder="10"/>
+                        <resource id="Magebit_Mcp::mcp_tokens" title="MCP Connections" sortOrder="10">
+                            <resource id="Magebit_Mcp::mcp_tokens_other_admins"
+                                      title="Create Connections for Other Admin Users" sortOrder="10"/>
+                        </resource>
                         <resource id="Magebit_Mcp::mcp_oauth_clients" title="MCP OAuth Clients" sortOrder="15"/>
                         <resource id="Magebit_Mcp::mcp_oauth_authorize" title="MCP OAuth — Approve Client Access" sortOrder="16"/>
                         <resource id="Magebit_Mcp::mcp_prompts" title="MCP Prompts" sortOrder="17"/>

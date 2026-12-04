@@ -45,7 +45,7 @@ Local smoke-testing via MCP Inspector: see `dev/inspector/README.md`. For self-s
 Every `POST /mcp` runs this fixed sequence. Every stage has an audit row flushed from the `finally` block — unauthenticated attempts leave a trail; the only exception is a `server/discover` probe answered `-32601`, which is not written:
 
 1. **Origin header** — `Model/Validator/OriginValidator`, DNS-rebinding defense, allowlist in store config.
-2. **Bearer auth** — `Model/Auth/TokenAuthenticator`. 401 + `WWW-Authenticate: Bearer` on failure. Tokens are HMAC-SHA256 hashed at rest (keyed by the install's `crypt/key`).
+2. **Bearer auth** — `Model/Auth/TokenAuthenticator`. 401 + `WWW-Authenticate: Bearer` on failure. Tokens are HMAC-SHA256 hashed at rest (keyed by the install's `crypt/key`). A token is refused when its admin user is deleted, inactive or locked (`admin_user.lock_expires` in the future, `Model/Auth/AdminLock`).
 3. **Body parse** — JSON-RPC envelope. Body capped at 256 KiB (`MAX_BODY_BYTES`) so unauthenticated attackers can't OOM the FPM worker pre-auth.
 4. **`Mcp-Protocol-Version` header** — `Model/Validator/ProtocolVersionValidator` (required on every request *after* `initialize`; tolerates folded duplicates).
 5. **Dispatch** — `Model/JsonRpc/Dispatcher` routes by method to the DI-registered handler, passing `AuthenticatedContext`.
@@ -69,7 +69,7 @@ In addition to Tools, the module ships the MCP **Prompts** primitive — a `/`-m
 - `system.health_check` — "Is my store healthy?". Walks `system.cache.list`, `system.index.list`, `system.notification.list`. Read-only.
 - `system.refresh_after_edit` — "I just made changes — make them visible". Calls `system.cache.flush` then `system.index.reindex` per stale indexer. **Write-gated.**
 - `system.list_stores` — "Show me my stores". Calls `system.store.list`. Read-only.
-- `system.find_setting` — "Find a setting". Takes a `query` argument; maps natural-language description to a config path then calls `system.config.get`. Read-only.
+- `system.find_setting` — "Find a setting". Takes a `query` argument; maps natural-language description to a config path then calls `system.config.get`. Read-only. `system.config.get` needs `Magento_Config::config` (underlying ACL) and every declaring section's `<resource>` (contextual ACL via `Model/Config/ConfigReadAcl`, which is DI-wired to `AdminhtmlLazy`); a path no system.xml field stores, or a section without a resource, is refused in `execute()` with `ForbiddenException`.
 
 The `initialize` handler advertises both `tools` and `prompts: { listChanged: false }` in the capabilities block. The error code `-32016 PROMPT_NOT_FOUND` was added; next free is `-32017`.
 
@@ -80,16 +80,16 @@ The module also ships an OAuth 2.1 + PKCE authorization server at `/mcp/oauth/*`
 - `GET /mcp/oauth/protectedresourcemetadata` — RFC 9728. Advertised by `WWW-Authenticate` on every 401.
 - `GET /mcp/oauth/authorizationservermetadata` — RFC 8414. Lists endpoints + supported grants.
 - `GET|POST /mcp/oauth/authorize` — interactive consent screen. Requires Magento admin session.
-- `POST /mcp/oauth/token` — `authorization_code` and `refresh_token` grants.
+- `POST /mcp/oauth/token` — `authorization_code` and `refresh_token` grants. Parameters are read from the form body only (client credentials also from HTTP Basic), never from the query string.
 
-Issued access tokens are written to `magebit_mcp_token` with `oauth_client_id` set, so the bearer pipeline (`TokenAuthenticator`) doesn't change. Refresh tokens live in their own table with revoke-on-use rotation.
+Issued access tokens are written to `magebit_mcp_token` with `oauth_client_id` set, so the bearer pipeline (`TokenAuthenticator`) doesn't change. Refresh tokens live in their own table with revoke-on-use rotation; `RefreshTokenRotator` refuses a refresh whose paired access token is revoked (any revoke path), so revoking a connection also ends its refresh chain.
 
 **Scope catalog (`Model/OAuth/Scope`):** two scopes — `mcp:read` (read tools) and `mcp:write` (also enables write tools). Advertised in `scopes_supported` on both metadata endpoints. The OAuth `scope` parameter flows through every step:
 
 1. **Authorize endpoint** (`Controller/OAuth/Authorize.php`) — `ScopeValidator::parse` rejects unknown values; `validateAgainstClient` rejects requests that exceed the client's per-row `allowed_scopes_json` cap with `error=invalid_scope`. Missing/empty scope defaults to `mcp:read` (RFC 6749 §3.3).
 2. **Consent screen** (`view/adminhtml/templates/oauth/authorize/consent.phtml`) — renders one checkbox per requested scope, all pre-ticked; the admin can untick scopes to issue a narrower token. Submitting nothing = deny.
 3. **Auth-code → access-token exchange** (`Controller/OAuth/Token.php`) — derives `allow_writes` from `Scope::WRITE` membership in the granted scope set; `granted_scope` (varchar 255 on `magebit_mcp_token`) carries the canonical space-separated string.
-4. **Refresh** (`Model/OAuth/RefreshTokenRotator.php`) — replays `granted_scope` and `allow_writes` from the rotated access token onto the new pair, so scope persists across rotation.
+4. **Refresh** (`Model/OAuth/RefreshTokenRotator.php`) — replays `granted_scope` and `allow_writes` from the rotated access token onto the new pair, so scope persists across rotation. It refuses an inactive or locked admin with `invalid_grant` without revoking anything (the same refresh works again once the admin is reactivated or the lock has passed), then re-runs `AdminAuthorizationGate` for the token's admin and narrows the tool list to the client's current cap (a literal cap turns a wildcard grant into the cap); a refresh that would leave no tool, or whose admin the client no longer allows, is refused with `invalid_grant`. Refresh never widens a grant, and clears `allow_writes` when a literal grant is left with no write tool.
 
 **Per-client cap:** `magebit_mcp_oauth_client.allowed_scopes_json` is the upper bound a client may request. NULL on the column (legacy rows) is interpreted as `[mcp:read]` for backwards compat — admins must explicitly tick `mcp:write` on the OAuth Clients edit form before a client can request write scope.
 
@@ -118,12 +118,14 @@ For DI wiring and a full worked example see `docs/EXTENDING.md`.
 
 ## ACL layout
 
+Every "may this admin use X" check goes through `Model/Acl/AclChecker::isAllowed(User, resource)`: it asks a `Magento\Framework\Authorization` built for the user's ACL role, so `Authorization::isAllowed()` plugins (e.g. Hyvä Advanced Admin Permissions: extra roles, deny roles, grant expiry) answer as they do in the admin panel. While a check runs, `Model/Acl/AclEvaluationScope` publishes the user through `UserContextInterface` (`Plugin/Acl/EvaluatedAdminUserContextPlugin`) and, when that module is installed, its admin-user-id resolver (`Plugin/Acl/EvaluatedAdminUserIdPlugin`, di.xml only). A resource outside the merged ACL tree is denied to every role. Never read the ACL directly for an MCP caller.
+
 Tool ACL resources live under `Magebit_Mcp::tools` (see `etc/acl.xml`). When adding a new tool ACL in a satellite, follow the convention:
 
 - MCP tool name `catalog.product.get` → ACL resource `Vendor_Module::mcp_tool_catalog_product_get` (dots → underscores, because ACL ids can't contain dots).
 - Group under a top-level `Vendor_Module::mcp` node nested under `Magento_Backend::system`, NOT under any wide-allow resource.
 
-Five admin-UI resources also gate the module itself: `Magebit_Mcp::mcp_tokens`, `Magebit_Mcp::mcp_audit`, `Magebit_Mcp::mcp_tool_management`, `Magebit_Mcp::config`, and `Magebit_Mcp::tools`. They are intentionally separate so a token-manager role need not see the audit log and vice versa.
+Five admin-UI resources also gate the module itself: `Magebit_Mcp::mcp_tokens`, `Magebit_Mcp::mcp_audit`, `Magebit_Mcp::mcp_tool_management`, `Magebit_Mcp::config`, and `Magebit_Mcp::tools`. They are intentionally separate so a token-manager role need not see the audit log and vice versa. `Magebit_Mcp::mcp_tokens` alone creates tokens only for the signed-in admin's own user; its child `Magebit_Mcp::mcp_tokens_other_admins` allows other admin users, and only those whose every ACL resource the session also holds (`Model/Adminhtml/ConnectionOwnerGuard`, used by token Save, the admin-user dropdown and the ResourceTree endpoint).
 
 ## Write-tool gating
 
@@ -160,8 +162,8 @@ This module ships a **dedicated log channel**. Classes inside the module inject 
 ## Database
 
 Two tables, declared in `etc/db_schema.xml`:
-- `magebit_mcp_token` — bearer tokens (HMAC-SHA256 hash keyed by `crypt/key`, `admin_user_id` FK with `onDelete=CASCADE`, `allow_writes`, revocation + expiry timestamps).
-- `magebit_mcp_audit_log` — one row per `POST /mcp` (PII-redacted `arguments_json`, tool-computed `result_summary_json`, duration, error code). `token_id` / `admin_user_id` both nullable with `onDelete=SET NULL` so revoking/deleting a token or admin preserves the history.
+- `magebit_mcp_token` — bearer tokens (HMAC-SHA256 hash keyed by `crypt/key`, `admin_user_id` FK with `onDelete=CASCADE`, `allow_writes`, revocation + expiry timestamps). `scopes_json`: SQL NULL means every tool the role allows; any other value that is not a JSON list of tool names means no tools (`Token::getScopes()` returns `[]`). The admin form refuses a custom selection naming no tool or an unknown ACL id, and the OAuth code exchange and refresh refuse a grant without tools instead of issuing NULL.
+- `magebit_mcp_audit_log` — one row per `POST /mcp` (PII-redacted `arguments_json` and tool-computed `result_summary_json`, each capped at 4 KiB and stored over the cap as the valid-JSON envelope `{__truncated__, original_bytes, head}`; duration, error code). If the insert still fails, `AuditLogger` logs an error with the request id and writes the row again with both payloads replaced by `{"__dropped__": true}`. `token_id` / `admin_user_id` both nullable with `onDelete=SET NULL` so revoking/deleting a token or admin preserves the history.
 
 Purged by `Cron/PurgeAuditLog` per `magebit_mcp/general/retention_days` (`0` disables purging).
 

@@ -78,6 +78,10 @@ class TokenAuthenticator
             $this->logger->info('MCP auth rejected: admin user inactive.', ['token_id' => $token->getId()]);
             throw $this->reject();
         }
+        if (AdminLock::isLocked($admin)) {
+            $this->logger->info('MCP auth rejected: admin user locked.', ['token_id' => $token->getId()]);
+            throw $this->reject();
+        }
 
         // Safety net for OAuth-issued tokens. The admin-UI disable flow now
         // also revokes live tokens, but this guards against any path that
