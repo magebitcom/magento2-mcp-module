@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Test\Unit\Model\Job;
 
+use Magebit\Mcp\Api\BulkContextualAclAwareInterface;
 use Magebit\Mcp\Api\BulkItemAuditInterface;
 use Magebit\Mcp\Api\BulkToolInterface;
 use Magebit\Mcp\Api\BulkToolLifecycleInterface;
@@ -57,6 +58,10 @@ interface JobRunnerTestLifecycleTool extends BulkToolInterface, BulkToolLifecycl
 }
 
 interface JobRunnerTestAuditTool extends JobRunnerTestLifecycleTool, BulkItemAuditInterface
+{
+}
+
+interface JobRunnerTestItemAclTool extends JobRunnerTestLifecycleTool, BulkContextualAclAwareInterface
 {
 }
 
@@ -160,6 +165,13 @@ class JobRunnerTest extends TestCase
      * @var list<string> ACL resources the admin role does not allow.
      */
     private array $deniedResources = [];
+
+    /**
+     * @var list<string> ACL resources denied only to {@see self::$restrictedAdmin} (a narrower role).
+     */
+    private array $restrictedResources = [];
+
+    private ?User $restrictedAdmin = null;
 
     /**
      * @var list<array{0: string, 1: ?string}> finish() calls as [state, error].
@@ -288,6 +300,7 @@ class JobRunnerTest extends TestCase
         $aclChecker = $this->createMock(AclChecker::class);
         $aclChecker->method('isAllowed')->willReturnCallback(
             fn (User $user, string $resource): bool => !in_array($resource, $this->deniedResources, true)
+                && !($user === $this->restrictedAdmin && in_array($resource, $this->restrictedResources, true))
         );
         $clients = $this->createMock(ClientRepository::class);
         $clients->method('getById')->willReturnCallback(function (int $id): Client {
@@ -1108,6 +1121,54 @@ class JobRunnerTest extends TestCase
         self::assertSame(JobInterface::STATE_FAILED, $this->finished[0][0]);
         self::assertStringStartsWith($expectedPrefix, (string) $this->finished[0][1]);
         self::assertLessThanOrEqual(3 + JobRunner::RECHECK_EVERY_ITEMS, $processed);
+    }
+
+    /**
+     * The identity a re-check loads is the one the rest of the run uses: after the admin user's role is narrowed
+     * mid-run (the tool still allowed), an item whose section the new role may not open is refused.
+     *
+     * @return void
+     */
+    public function testItemsAfterAReCheckAreCheckedForTheReloadedAdminUser(): void
+    {
+        $tool = $this->createMock(JobRunnerTestItemAclTool::class);
+        $tool->method('getName')->willReturn(self::TOOL);
+        $tool->method('getItemKeyField')->willReturn('sku');
+        $tool->method('getItemAclResources')->willReturnCallback(
+            static fn (array $item): array => ($item['sku'] ?? null) === 'RESTRICTED'
+                ? ['Magento_Sales::restricted']
+                : []
+        );
+        $this->tool = $tool;
+        $items = [];
+        for ($i = 0; $i < 30; $i++) {
+            $items[] = ['sku' => $i === 25 ? 'RESTRICTED' : 'S' . $i];
+        }
+        $this->givenJob(['items' => $items]);
+        $reloaded = $this->createMock(User::class);
+        $reloaded->method('getId')->willReturn(7);
+        $reloaded->method('getIsActive')->willReturn('1');
+        $reloaded->method('getData')->willReturn(null);
+        $this->restrictedResources = ['Magento_Sales::restricted'];
+        $processed = [];
+        $tool->method('processItem')->willReturnCallback(
+            function (array $item) use (&$processed, $reloaded): ItemResult {
+                $processed[] = $item['sku'];
+                if (count($processed) === 3) {
+                    // The role is narrowed: the next load of the admin user gets the narrower role.
+                    $this->admin = $reloaded;
+                    $this->restrictedAdmin = $reloaded;
+                }
+                return ItemResult::ok();
+            }
+        );
+
+        $this->runner()->process(self::JOB_ID);
+
+        self::assertNotContains('RESTRICTED', $processed);
+        self::assertCount(29, $processed);
+        self::assertSame(JobInterface::STATE_COMPLETED, $this->finished[0][0] ?? null);
+        self::assertSame($reloaded, $this->contextProvider->get()->adminUser);
     }
 
     /**

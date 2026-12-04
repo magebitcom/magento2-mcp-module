@@ -159,7 +159,7 @@ class JobRunner
             $this->warnLost($jobId, $job->getNextIndex());
             return;
         }
-        $this->runItems($jobId, $runId, $job, $tool, $items, $context->adminUser, $itemAudit);
+        $this->runItems($jobId, $runId, $job, $tool, $items, $itemAudit);
     }
 
     /**
@@ -223,7 +223,6 @@ class JobRunner
      * @param JobInterface $job
      * @param BulkToolInterface $tool
      * @param array<int, array<string, mixed>> $items
-     * @param User $admin
      * @param ItemAuditCollector $itemAudit
      * @return void
      * @throws Throwable A persistence error from marking or recording an item, rethrown once afterBatch has run.
@@ -234,7 +233,6 @@ class JobRunner
         JobInterface $job,
         BulkToolInterface $tool,
         array $items,
-        User $admin,
         ItemAuditCollector $itemAudit
     ): void {
         // Set by the callbacks below; typed because PHPStan does not follow by-reference closure writes.
@@ -271,7 +269,8 @@ class JobRunner
                 $tool,
                 $items,
                 $job->isDryRun(),
-                $admin,
+                // Read before each item: every access re-check stores the identity it loaded.
+                fn (): User => $this->contextProvider->get()->adminUser,
                 $nextIndex,
                 /**
                  * @param array{index: int, key: string|null, status: string, error_code: string|null, message: string|null, id: int|string|null} $row
@@ -383,7 +382,8 @@ class JobRunner
 
     /**
      * The claim-time access check run again mid-run, with fresh configuration and a rebuilt ACL; null while it
-     * still holds. Fails closed: a check that cannot be made stops the run.
+     * still holds, and the admin user and token it loaded are then the ones the rest of the run uses (per-item ACL,
+     * context-aware tools). Fails closed: a check that cannot be made stops the run.
      *
      * @param string $jobId
      * @param JobInterface $job
@@ -392,7 +392,8 @@ class JobRunner
     private function accessLostReason(string $jobId, JobInterface $job): ?string
     {
         try {
-            $this->accessGuard->authorize($job);
+            [, $context] = $this->accessGuard->authorize($job);
+            $this->contextProvider->set($context);
             return null;
         } catch (ForbiddenException $e) {
             return 'FORBIDDEN: ' . $e->getMessage();
