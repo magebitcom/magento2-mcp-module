@@ -211,12 +211,17 @@ class AclCheckerTest extends TestCase
         $this->assertFalse($this->checker->isAllowed($user, 'Magebit_Mcp::anything'));
     }
 
+    /**
+     * A resource in the ACL tree, so the question reaches the ACL, which throws.
+     *
+     * @return void
+     */
     public function testDeniesWhenLaminasAclThrows(): void
     {
         $user = $this->userWith(5, '17');
-        $this->acl->method('isAllowed')
+        $this->acl->expects(self::atLeastOnce())->method('isAllowed')
             ->willThrowException(new RuntimeException('unknown role or resource'));
 
-        $this->assertFalse($this->checker->isAllowed($user, 'Magebit_Mcp::ghost_resource'));
+        $this->assertFalse($this->checker->isAllowed($user, 'Magebit_Mcp::tools'));
     }
 }
