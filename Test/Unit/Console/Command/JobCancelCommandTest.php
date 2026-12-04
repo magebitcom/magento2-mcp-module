@@ -58,6 +58,21 @@ class JobCancelCommandTest extends TestCase
         self::assertStringContainsString('2 job(s)', $tester->getDisplay());
     }
 
+    public function testJobIdsTogetherWithAllOpenAreRefused(): void
+    {
+        $repo = $this->createMock(JobRepository::class);
+        $repo->expects(self::never())->method('listOpen');
+        $repo->expects(self::never())->method('getByJobId');
+        $canceller = $this->createMock(JobCanceller::class);
+        $canceller->expects(self::never())->method('cancelJob');
+
+        $tester = new CommandTester(new JobCancelCommand($repo, $canceller));
+        $tester->execute(['job-id' => ['q1'], '--all-open' => true]);
+
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
+        self::assertStringContainsString('not both', $tester->getDisplay());
+    }
+
     public function testAnUnknownJobFails(): void
     {
         $repo = $this->createMock(JobRepository::class);

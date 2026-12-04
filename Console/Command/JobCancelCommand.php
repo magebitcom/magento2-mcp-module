@@ -58,11 +58,16 @@ class JobCancelCommand extends Command
     {
         $jobs = [];
         $failed = false;
-        if ($input->getOption(self::OPT_ALL_OPEN) === true) {
+        $allOpen = $input->getOption(self::OPT_ALL_OPEN) === true;
+        $ids = $input->getArgument(self::ARG_JOB_ID);
+        $ids = is_array($ids) ? array_filter($ids, 'is_string') : [];
+        if ($allOpen && $ids !== []) {
+            $output->writeln('<error>Pass either job id(s) or --all-open, not both.</error>');
+            return Command::FAILURE;
+        }
+        if ($allOpen) {
             $jobs = $this->jobRepository->listOpen();
         } else {
-            $ids = $input->getArgument(self::ARG_JOB_ID);
-            $ids = is_array($ids) ? array_filter($ids, 'is_string') : [];
             if ($ids === []) {
                 $output->writeln('<error>Name at least one job id, or pass --all-open.</error>');
                 return Command::FAILURE;
