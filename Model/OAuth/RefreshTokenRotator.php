@@ -122,6 +122,10 @@ class RefreshTokenRotator
             $client->getAllowedTools(),
             $oldAccessToken->getAllowWrites()
         );
+        // The write flag never outlives the write tools: a grant narrowed to read tools only is a read-only grant,
+        // as the code exchange would issue it. A flag that was off stays off.
+        $allowWrites = $oldAccessToken->getAllowWrites()
+            && ($toolNames === null || $this->hasWriteTool($toolNames));
 
         // CAS revoke. Lost race → another caller already rotated this refresh: the row they
         // minted is downstream, so revoke the chain and signal §6.1 reuse to the caller.
@@ -131,7 +135,7 @@ class RefreshTokenRotator
         }
         $this->tokenRepository->revoke((int) $oldAccessToken->getId());
 
-        // Preserve the original grant across rotation. The OAuth-protocol scope summary
+        // Preserve the original grant across rotation, narrowed as above. The OAuth-protocol scope summary
         // is recomputed by the issuer from the tool list, so we only need to forward
         // the per-tool allowlist + write flag here, plus the record of what consent offered
         // (unchanged, so grant drift keeps counting from the original consent).
@@ -139,7 +143,7 @@ class RefreshTokenRotator
             oauthClientId: $oauthClientId,
             oauthClientName: $client->getName(),
             adminUserId: $oldAccessToken->getAdminUserId(),
-            allowWrites: $oldAccessToken->getAllowWrites(),
+            allowWrites: $allowWrites,
             toolNames: $toolNames,
             parentRefreshTokenId: $storedId,
             offeredTools: $oldAccessToken->getOfferedTools()
@@ -229,6 +233,20 @@ class RefreshTokenRotator
             );
         }
         return $kept;
+    }
+
+    /**
+     * @param array<int, string> $toolNames
+     * @return bool
+     */
+    private function hasWriteTool(array $toolNames): bool
+    {
+        foreach ($toolNames as $name) {
+            if ($this->isWriteTool($name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

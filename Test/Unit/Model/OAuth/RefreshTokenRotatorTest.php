@@ -571,7 +571,7 @@ class RefreshTokenRotatorTest extends TestCase
         $issuer = $this->createMock(AccessTokenIssuer::class);
         $issuer->expects(self::once())
             ->method('issue')
-            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33)
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
             ->willReturn($expectedPair);
 
         $rotator = new RefreshTokenRotator(
@@ -607,7 +607,7 @@ class RefreshTokenRotatorTest extends TestCase
         $issuer = $this->createMock(AccessTokenIssuer::class);
         $issuer->expects(self::once())
             ->method('issue')
-            ->with(7, 'Claude', 42, true, ['catalog.product.list', 'sales.order.get'], 33)
+            ->with(7, 'Claude', 42, false, ['catalog.product.list', 'sales.order.get'], 33)
             ->willReturn($this->issuedPair());
 
         $this->rotatorForScopes(
@@ -622,7 +622,7 @@ class RefreshTokenRotatorTest extends TestCase
         $issuer = $this->createMock(AccessTokenIssuer::class);
         $issuer->expects(self::once())
             ->method('issue')
-            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33)
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
             ->willReturn($this->issuedPair());
 
         $this->rotatorForScopes(
@@ -640,7 +640,7 @@ class RefreshTokenRotatorTest extends TestCase
         $issuer = $this->createMock(AccessTokenIssuer::class);
         $issuer->expects(self::once())
             ->method('issue')
-            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33, ['catalog.product.list', 'sales.order.get'])
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33, ['catalog.product.list', 'sales.order.get'])
             ->willReturn($this->issuedPair());
 
         $this->rotatorForScopes(
@@ -656,7 +656,7 @@ class RefreshTokenRotatorTest extends TestCase
         $issuer = $this->createMock(AccessTokenIssuer::class);
         $issuer->expects(self::once())
             ->method('issue')
-            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33, null)
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33, null)
             ->willReturn($this->issuedPair());
 
         $this->rotatorForScopes(['catalog.product.list'], ['catalog.product.list'], $issuer)->rotate('presented', 7);
@@ -822,7 +822,7 @@ class RefreshTokenRotatorTest extends TestCase
         $this->clientCap = ['catalog.product.list'];
         $issuer = $this->createMock(AccessTokenIssuer::class);
         $issuer->expects(self::once())->method('issue')
-            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33)
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
             ->willReturn($this->issuedPair());
 
         $this->rotatorForScopes(
@@ -837,10 +837,51 @@ class RefreshTokenRotatorTest extends TestCase
         $this->clientCap = ['catalog.product.list', 'gone.tool.name'];
         $issuer = $this->createMock(AccessTokenIssuer::class);
         $issuer->expects(self::once())->method('issue')
-            ->with(7, 'Claude', 42, true, ['catalog.product.list'], 33)
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
             ->willReturn($this->issuedPair());
 
         $this->rotatorForScopes(null, ['catalog.product.list'], $issuer)->rotate('presented', 7);
+    }
+
+    public function testARefreshNarrowedToReadOnlyToolsClearsTheWriteFlag(): void
+    {
+        $this->clientCap = ['catalog.product.list'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, false, ['catalog.product.list'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorForScopes(
+            ['catalog.product.list', 'system.cache.flush'],
+            ['catalog.product.list', 'sales.order.get', 'system.cache.flush'],
+            $issuer
+        )->rotate('presented', 7);
+    }
+
+    public function testARefreshKeepsTheWriteFlagWhileAWriteToolRemains(): void
+    {
+        $this->clientCap = ['catalog.product.list', 'system.cache.flush'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, true, ['catalog.product.list', 'system.cache.flush'], 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorForScopes(
+            ['catalog.product.list', 'system.cache.flush'],
+            ['catalog.product.list', 'sales.order.get', 'system.cache.flush'],
+            $issuer
+        )->rotate('presented', 7);
+    }
+
+    public function testARefreshOfAWildcardGrantUnderAWildcardCapKeepsTheWriteFlag(): void
+    {
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::once())->method('issue')
+            ->with(7, 'Claude', 42, true, null, 33)
+            ->willReturn($this->issuedPair());
+
+        $this->rotatorForScopes(null, ['catalog.product.list', 'sales.order.get', 'system.cache.flush'], $issuer)
+            ->rotate('presented', 7);
     }
 
     public function testARefreshOfAReadOnlyWildcardGrantKeepsOnlyReadToolsOfALiteralCap(): void
