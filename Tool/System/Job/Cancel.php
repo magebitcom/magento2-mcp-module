@@ -8,12 +8,10 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Tool\System\Job;
 
-use Magebit\Mcp\Api\Data\JobInterface;
 use Magebit\Mcp\Api\ToolInterface;
 use Magebit\Mcp\Api\ToolResultInterface;
 use Magebit\Mcp\Model\Auth\AuthenticatedContextProvider;
-use Magebit\Mcp\Model\Job\JobItemKeys;
-use Magebit\Mcp\Model\Job\JobRepository;
+use Magebit\Mcp\Model\Job\JobCanceller;
 use Magebit\Mcp\Model\Job\JobToolAccess;
 use Magebit\Mcp\Model\Tool\Schema\Builder\StringBuilder;
 use Magebit\Mcp\Model\Tool\Schema\Schema;
@@ -33,14 +31,12 @@ class Cancel implements ToolInterface
     /**
      * @param AuthenticatedContextProvider $contextProvider
      * @param JobToolAccess $access
-     * @param JobRepository $jobs
-     * @param JobItemKeys $itemKeys
+     * @param JobCanceller $canceller
      */
     public function __construct(
         private readonly AuthenticatedContextProvider $contextProvider,
         private readonly JobToolAccess $access,
-        private readonly JobRepository $jobs,
-        private readonly JobItemKeys $itemKeys
+        private readonly JobCanceller $canceller
     ) {
     }
 
@@ -119,18 +115,15 @@ class Cancel implements ToolInterface
         $job = $this->access->loadOwned($jobId, $admin);
         $this->access->assertAllowed($job, $admin);
 
-        $state = $job->getState();
-        if ($state === JobInterface::STATE_QUEUED && $this->jobs->cancelIfQueued($jobId)) {
-            $fromIndex = $job->getNextIndex();
-            $this->jobs->markRemainingCancelled($jobId, $fromIndex, $this->itemKeys->forJob($job, $fromIndex));
+        // The same cancel steps as magebit:mcp:job:cancel.
+        $outcome = $this->canceller->cancelJob($job);
+        if ($outcome === JobCanceller::OUTCOME_CANCELLED) {
             return ToolResult::text(
                 (string) __('Job %1 was cancelled before it started.', $jobId),
                 ['job_id' => $jobId, 'outcome' => 'cancelled']
             );
         }
-        if ($state === JobInterface::STATE_QUEUED || $state === JobInterface::STATE_RUNNING) {
-            // A worker may have claimed the queued job meanwhile; it then stops after the current item.
-            $this->jobs->requestCancel($jobId);
+        if ($outcome === JobCanceller::OUTCOME_CANCEL_REQUESTED) {
             return ToolResult::text(
                 (string) __(
                     'Job %1 will stop after the current item; follow it with system_job_get.',
@@ -139,6 +132,6 @@ class Cancel implements ToolInterface
                 ['job_id' => $jobId, 'outcome' => 'cancel_requested']
             );
         }
-        throw new LocalizedException(__('Job %1 has already finished (%2).', $jobId, $state));
+        throw new LocalizedException(__('Job %1 has already finished (%2).', $jobId, $job->getState()));
     }
 }

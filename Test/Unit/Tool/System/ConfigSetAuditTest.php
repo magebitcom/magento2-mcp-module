@@ -15,6 +15,7 @@ use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Model\Acl\AclChecker;
 use Magebit\Mcp\Model\AuditLog\AuditContext;
 use Magebit\Mcp\Model\AuditLog\AuditLogger;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\AuditLog\PiiRedactor;
 use Magebit\Mcp\Model\AuditLog\Strategy\FingerprintStrategy;
 use Magebit\Mcp\Model\AuditLog\TextRedactor;
@@ -26,6 +27,8 @@ use Magebit\Mcp\Model\Config\SensitiveFieldGuard;
 use Magebit\Mcp\Model\Tool\Bulk\BulkExecutor;
 use Magebit\Mcp\Model\Tool\Bulk\BulkSchemaFactory;
 use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollector;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollectorFactory;
 use Magebit\Mcp\Tool\System\ConfigSet;
 use Magento\Config\Model\Config\Structure\Element\Section;
 use Magento\Framework\App\Cache\Manager;
@@ -188,7 +191,8 @@ class ConfigSetAuditTest extends TestCase
             $this->createMock(BulkSchemaFactory::class),
             new BulkExecutor($acl, $logger),
             $this->createMock(JobSchedulerInterface::class),
-            $provider
+            $provider,
+            $this->itemAuditFactory()
         );
 
         $result = $adapter->execute(['items' => $items, 'dry_run' => $dryRun]);
@@ -211,7 +215,13 @@ class ConfigSetAuditTest extends TestCase
         $resource = $this->createMock(ResourceConnection::class);
         $resource->method('getConnection')->willReturn($connection);
         $resource->method('getTableName')->willReturnArgument(0);
-        $auditLogger = new AuditLogger($resource, $this->createMock(DateTime::class), $redactor, $logger);
+        $auditLogger = new AuditLogger(
+            $resource,
+            $this->createMock(DateTime::class),
+            $redactor,
+            $logger,
+            new ItemDetailTrimmer()
+        );
 
         $context = new AuditContext();
         $context->method = 'tools/call';
@@ -237,5 +247,17 @@ class ConfigSetAuditTest extends TestCase
         $text = sprintf('%s value %02d for the store information block, ', $prefix, $index);
 
         return str_pad($text, self::VALUE_BYTES, 'x');
+    }
+
+    /**
+     * @return ItemAuditCollectorFactory
+     */
+    private function itemAuditFactory(): ItemAuditCollectorFactory
+    {
+        $factory = $this->createMock(ItemAuditCollectorFactory::class);
+        $factory->method('create')->willReturnCallback(
+            static fn (): ItemAuditCollector => new ItemAuditCollector(new ItemDetailTrimmer())
+        );
+        return $factory;
     }
 }

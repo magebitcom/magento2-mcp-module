@@ -83,7 +83,13 @@ class JobRepository
     ];
 
     /**
-     * What the revoke cleanup needs to mark a cancelled job's items ({@see JobCanceller}, {@see JobItemKeys}).
+     * Open jobs read per query by {@see self::listOpen()}; each queued one carries its stored items.
+     */
+    public const OPEN_PAGE_SIZE = 50;
+
+    /**
+     * What cancelling a job needs to mark its items ({@see JobCanceller}, {@see JobItemKeys}): the revoke cleanup
+     * and {@see self::listOpen()}.
      */
     private const CLEANUP_COLUMNS = ['entity_id', 'job_id', 'tool_name', 'state', 'next_index', 'total', 'items_json'];
 
@@ -609,6 +615,60 @@ class JobRepository
             ]
         );
         return (int) $rows === 1;
+    }
+
+    /**
+     * Newest jobs first, for operators (`magebit:mcp:job:list`), optionally of one state and one admin user.
+     *
+     * @param string|null $state
+     * @param int|null $adminUserId
+     * @param int $limit
+     * @return list<JobInterface>
+     */
+    public function listRecent(?string $state, ?int $adminUserId, int $limit): array
+    {
+        $connection = $this->connection();
+        $select = $connection->select()->from($this->resource->getMainTable(), self::LIST_COLUMNS);
+        if ($state !== null) {
+            $select->where('state = ?', $state);
+        }
+        if ($adminUserId !== null) {
+            $select->where('admin_user_id = ?', $adminUserId);
+        }
+        $select->order(['created_at DESC', 'entity_id DESC'])->limit(max(1, $limit));
+        return $this->hydrate($connection->fetchAll($select));
+    }
+
+    /**
+     * Every queued or running job, for an operator cancelling all of them (`magebit:mcp:job:cancel --all-open`), read
+     * in pages of $pageSize by `entity_id`. A queued job comes with its stored items, so its cancellation records the
+     * key of each item not yet run; a running job comes without them, as it stops on its own and marks its own items.
+     *
+     * @param int $pageSize
+     * @return \Generator<int, JobInterface>
+     */
+    public function listOpen(int $pageSize = self::OPEN_PAGE_SIZE): \Generator
+    {
+        $connection = $this->connection();
+        $columns = array_values(array_diff(self::CLEANUP_COLUMNS, ['items_json']));
+        $columns['items_json'] = new Expression(
+            $connection->quoteInto('CASE WHEN state = ? THEN items_json END', JobInterface::STATE_QUEUED)
+        );
+        $afterId = 0;
+        do {
+            $select = $connection->select()
+                ->from($this->resource->getMainTable(), $columns)
+                ->where('state IN (?)', [JobInterface::STATE_QUEUED, JobInterface::STATE_RUNNING])
+                ->where('entity_id > ?', $afterId)
+                ->order('entity_id ASC')
+                ->limit($pageSize);
+            $rows = $connection->fetchAll($select);
+            foreach ($this->hydrate($rows) as $index => $job) {
+                $entityId = $rows[$index]['entity_id'] ?? null;
+                $afterId = is_numeric($entityId) ? (int) $entityId : $afterId;
+                yield $job;
+            }
+        } while (count($rows) === $pageSize);
     }
 
     /**

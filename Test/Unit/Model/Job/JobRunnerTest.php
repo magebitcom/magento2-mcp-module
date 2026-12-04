@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Test\Unit\Model\Job;
 
+use Magebit\Mcp\Api\BulkContextualAclAwareInterface;
 use Magebit\Mcp\Api\BulkItemAuditInterface;
 use Magebit\Mcp\Api\BulkToolInterface;
 use Magebit\Mcp\Api\BulkToolLifecycleInterface;
@@ -16,6 +17,7 @@ use Magebit\Mcp\Api\JobSnapshotProviderInterface;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\AuthenticatedContextProvider;
 use Magebit\Mcp\Model\AuditLog\AuditContext;
@@ -34,6 +36,8 @@ use Magebit\Mcp\Model\Token;
 use Magebit\Mcp\Model\TokenRepository;
 use Magebit\Mcp\Model\Tool\Bulk\BulkExecutor;
 use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollector;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollectorFactory;
 use Magebit\Mcp\Model\Tool\Bulk\ItemResult;
 use Magebit\Mcp\Model\Tool\DisabledTools;
 use Magebit\Mcp\Model\Tool\ToolAvailability;
@@ -54,6 +58,10 @@ interface JobRunnerTestLifecycleTool extends BulkToolInterface, BulkToolLifecycl
 }
 
 interface JobRunnerTestAuditTool extends JobRunnerTestLifecycleTool, BulkItemAuditInterface
+{
+}
+
+interface JobRunnerTestItemAclTool extends JobRunnerTestLifecycleTool, BulkContextualAclAwareInterface
 {
 }
 
@@ -159,6 +167,13 @@ class JobRunnerTest extends TestCase
     private array $deniedResources = [];
 
     /**
+     * @var list<string> ACL resources denied only to {@see self::$restrictedAdmin} (a narrower role).
+     */
+    private array $restrictedResources = [];
+
+    private ?User $restrictedAdmin = null;
+
+    /**
      * @var list<array{0: string, 1: ?string}> finish() calls as [state, error].
      */
     private array $finished = [];
@@ -169,6 +184,8 @@ class JobRunnerTest extends TestCase
     private array $audits = [];
 
     private bool $adminActive = true;
+
+    private bool $adminLocked = false;
 
     private bool $serverEnabled = true;
 
@@ -246,6 +263,11 @@ class JobRunnerTest extends TestCase
         $this->admin = $this->createMock(User::class);
         $this->admin->method('getId')->willReturn(7);
         $this->admin->method('getIsActive')->willReturnCallback(fn (): string => $this->adminActive ? '1' : '0');
+        $this->admin->method('getData')->willReturnCallback(
+            fn (string $key = ''): ?string => $key === 'lock_expires' && $this->adminLocked
+                ? gmdate('Y-m-d H:i:s', time() + 3600)
+                : null
+        );
         $this->admins = $this->createMock(AdminUserLookup::class);
         $this->admins->method('getById')->willReturnCallback(function (int $id): User {
             if ($id !== 7) {
@@ -278,6 +300,7 @@ class JobRunnerTest extends TestCase
         $aclChecker = $this->createMock(AclChecker::class);
         $aclChecker->method('isAllowed')->willReturnCallback(
             fn (User $user, string $resource): bool => !in_array($resource, $this->deniedResources, true)
+                && !($user === $this->restrictedAdmin && in_array($resource, $this->restrictedResources, true))
         );
         $clients = $this->createMock(ClientRepository::class);
         $clients->method('getById')->willReturnCallback(function (int $id): Client {
@@ -312,7 +335,8 @@ class JobRunnerTest extends TestCase
             $auditFactory,
             $this->logger,
             $this->runIds,
-            new JobItemKeys($this->registry)
+            new JobItemKeys($this->registry),
+            $this->itemAuditFactory()
         );
     }
 
@@ -1039,6 +1063,112 @@ class JobRunnerTest extends TestCase
                 'FORBIDDEN: The OAuth client this job was started from is disabled or deleted.',
             ],
         ];
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: non-empty-string}>
+     */
+    public static function midRunRevocationProvider(): array
+    {
+        return [
+            'writes switched off' => ['writes_off', 'FORBIDDEN: Write tools are'],
+            'server turned off' => ['server_off', 'FORBIDDEN: The MCP server is turned off'],
+            'tool disabled' => ['tool_disabled', 'FORBIDDEN: The tool catalog_product_update is no longer available'],
+            'admin deactivated' => ['admin_inactive', 'FORBIDDEN: The admin user who started this job is no longer'],
+            'admin locked' => ['admin_locked', 'FORBIDDEN: The admin user who started this job is locked.'],
+            'role edited' => ['role_denied', 'FORBIDDEN: The admin role no longer permits catalog_product_update.'],
+            'connection revoked' => ['token_revoked', 'FORBIDDEN: The connection that started this job was revoked.'],
+        ];
+    }
+
+    /**
+     * What is checked when a worker claims a job is checked again while it runs: at the latest after
+     * JobRunner::RECHECK_EVERY_ITEMS items, the run stops, the job fails with the reason, and the rest is left.
+     *
+     * @dataProvider midRunRevocationProvider
+     * @param string $case
+     * @param non-empty-string $expectedPrefix
+     * @return void
+     */
+    public function testAccessLostDuringTheRunStopsTheJob(string $case, string $expectedPrefix): void
+    {
+        $items = [];
+        for ($i = 0; $i < 40; $i++) {
+            $items[] = ['sku' => 'S' . $i];
+        }
+        $this->givenJob(['items' => $items]);
+        $processed = 0;
+        $this->tool->method('processItem')->willReturnCallback(function () use (&$processed, $case): ItemResult {
+            if (++$processed === 3) {
+                match ($case) {
+                    'writes_off' => $this->storeAllowsWrites = false,
+                    'server_off' => $this->serverEnabled = false,
+                    'tool_disabled' => $this->disabledToolList = self::TOOL,
+                    'admin_inactive' => $this->adminActive = false,
+                    'admin_locked' => $this->adminLocked = true,
+                    'role_denied' => $this->deniedResources = ['Vendor_Module::mcp_tool_catalog_product_update'],
+                    'token_revoked' => $this->tokenRevoked = true,
+                    default => self::fail('Unknown case ' . $case),
+                };
+            }
+            return ItemResult::ok();
+        });
+        $this->jobs->expects(self::never())->method('markRemainingCancelled');
+
+        $this->runner()->process(self::JOB_ID);
+
+        self::assertCount(1, $this->finished);
+        self::assertSame(JobInterface::STATE_FAILED, $this->finished[0][0]);
+        self::assertStringStartsWith($expectedPrefix, (string) $this->finished[0][1]);
+        self::assertLessThanOrEqual(3 + JobRunner::RECHECK_EVERY_ITEMS, $processed);
+    }
+
+    /**
+     * The identity a re-check loads is the one the rest of the run uses: after the admin user's role is narrowed
+     * mid-run (the tool still allowed), an item whose section the new role may not open is refused.
+     *
+     * @return void
+     */
+    public function testItemsAfterAReCheckAreCheckedForTheReloadedAdminUser(): void
+    {
+        $tool = $this->createMock(JobRunnerTestItemAclTool::class);
+        $tool->method('getName')->willReturn(self::TOOL);
+        $tool->method('getItemKeyField')->willReturn('sku');
+        $tool->method('getItemAclResources')->willReturnCallback(
+            static fn (array $item): array => ($item['sku'] ?? null) === 'RESTRICTED'
+                ? ['Magento_Sales::restricted']
+                : []
+        );
+        $this->tool = $tool;
+        $items = [];
+        for ($i = 0; $i < 30; $i++) {
+            $items[] = ['sku' => $i === 25 ? 'RESTRICTED' : 'S' . $i];
+        }
+        $this->givenJob(['items' => $items]);
+        $reloaded = $this->createMock(User::class);
+        $reloaded->method('getId')->willReturn(7);
+        $reloaded->method('getIsActive')->willReturn('1');
+        $reloaded->method('getData')->willReturn(null);
+        $this->restrictedResources = ['Magento_Sales::restricted'];
+        $processed = [];
+        $tool->method('processItem')->willReturnCallback(
+            function (array $item) use (&$processed, $reloaded): ItemResult {
+                $processed[] = $item['sku'];
+                if (count($processed) === 3) {
+                    // The role is narrowed: the next load of the admin user gets the narrower role.
+                    $this->admin = $reloaded;
+                    $this->restrictedAdmin = $reloaded;
+                }
+                return ItemResult::ok();
+            }
+        );
+
+        $this->runner()->process(self::JOB_ID);
+
+        self::assertNotContains('RESTRICTED', $processed);
+        self::assertCount(29, $processed);
+        self::assertSame(JobInterface::STATE_COMPLETED, $this->finished[0][0] ?? null);
+        self::assertSame($reloaded, $this->contextProvider->get()->adminUser);
     }
 
     /**
@@ -1830,5 +1960,17 @@ class JobRunnerTest extends TestCase
             )
         );
         return $jobs;
+    }
+
+    /**
+     * @return ItemAuditCollectorFactory
+     */
+    private function itemAuditFactory(): ItemAuditCollectorFactory
+    {
+        $factory = $this->createMock(ItemAuditCollectorFactory::class);
+        $factory->method('create')->willReturnCallback(
+            static fn (): ItemAuditCollector => new ItemAuditCollector(new ItemDetailTrimmer())
+        );
+        return $factory;
     }
 }

@@ -20,6 +20,7 @@ use Magebit\Mcp\Model\AuditLog\AuditLogger;
 use Magebit\Mcp\Model\Tool\Bulk\BulkErrorCode;
 use Magebit\Mcp\Model\Tool\Bulk\BulkExecutor;
 use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollector;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollectorFactory;
 use Magebit\Mcp\Model\Tool\Bulk\ItemResult;
 use Magento\Framework\App\Area;
 use Magento\Framework\App\State;
@@ -32,7 +33,9 @@ use Throwable;
 /**
  * Queue consumer handler for `magebit.mcp.job.run` (consumer `magebit_mcp_job_runner`); the message is a job id.
  *
- * Steps: claim, re-check access, snapshot, run the items from `next_index`, finish, audit. Only the worker that
+ * Steps: claim, re-check access, snapshot, run the items from `next_index` (checking access again at least every
+ * {@see self::RECHECK_EVERY_ITEMS} items or {@see self::RECHECK_EVERY_SECONDS} s; a refusal fails the job with its
+ * reason and leaves the rest for a resume), finish, audit. Only the worker that
  * wins the claim does anything, so duplicate and redelivered messages are harmless. Each item runs at most once:
  * an in-flight marker is written before it runs ({@see JobRepository::markItemRunning()}), and an item whose
  * worker stopped mid-item is reported `INTERRUPTED` instead of being run again. After the claim nothing is
@@ -43,9 +46,20 @@ class JobRunner
 {
     public const AUDIT_METHOD = 'job';
 
+    /**
+     * While a job runs, what was checked when it was claimed ({@see JobAccessGuard}) is checked again after at most
+     * this many items, or {@see self::RECHECK_EVERY_SECONDS}, whichever comes first. A change (writes or the server
+     * switched off, the tool disabled, the admin, role, client or connection revoked) therefore stops the run within
+     * that many items.
+     */
+    public const RECHECK_EVERY_ITEMS = 10;
+
+    public const RECHECK_EVERY_SECONDS = 1.0;
+
     private const MESSAGE_UNEXPECTED = 'The job stopped unexpectedly; see the store log.';
     private const MESSAGE_UNREADABLE_INPUT = 'The stored input of this job could not be read.';
     private const MESSAGE_SNAPSHOT_UNEXPECTED = 'the snapshot could not be taken; see the store log.';
+    private const MESSAGE_RECHECK_UNEXPECTED = 'Stopped: access could not be checked again; see the store log.';
 
     /**
      * @param JobRepository $jobs
@@ -59,6 +73,7 @@ class JobRunner
      * @param LoggerInterface $logger
      * @param IdentityGeneratorInterface $identityGenerator
      * @param JobItemKeys $itemKeys
+     * @param ItemAuditCollectorFactory $itemAuditFactory
      */
     public function __construct(
         private readonly JobRepository $jobs,
@@ -71,7 +86,8 @@ class JobRunner
         private readonly AuditContextFactory $auditContextFactory,
         private readonly LoggerInterface $logger,
         private readonly IdentityGeneratorInterface $identityGenerator,
-        private readonly JobItemKeys $itemKeys
+        private readonly JobItemKeys $itemKeys,
+        private readonly ItemAuditCollectorFactory $itemAuditFactory
     ) {
     }
 
@@ -93,7 +109,7 @@ class JobRunner
         $audit = $this->auditContextFactory->create();
         $audit->method = self::AUDIT_METHOD;
         // Per-item audit detail of the items this run processes (only for tools that give it).
-        $itemAudit = new ItemAuditCollector();
+        $itemAudit = $this->itemAuditFactory->create();
         try {
             $job = $this->jobs->getByJobId($jobId);
             $audit->toolName = $job->getToolName();
@@ -143,7 +159,7 @@ class JobRunner
             $this->warnLost($jobId, $job->getNextIndex());
             return;
         }
-        $this->runItems($jobId, $runId, $job, $tool, $items, $context->adminUser, $itemAudit);
+        $this->runItems($jobId, $runId, $job, $tool, $items, $itemAudit);
     }
 
     /**
@@ -207,7 +223,6 @@ class JobRunner
      * @param JobInterface $job
      * @param BulkToolInterface $tool
      * @param array<int, array<string, mixed>> $items
-     * @param User $admin
      * @param ItemAuditCollector $itemAudit
      * @return void
      * @throws Throwable A persistence error from marking or recording an item, rethrown once afterBatch has run.
@@ -218,7 +233,6 @@ class JobRunner
         JobInterface $job,
         BulkToolInterface $tool,
         array $items,
-        User $admin,
         ItemAuditCollector $itemAudit
     ): void {
         // Set by the callbacks below; typed because PHPStan does not follow by-reference closure writes.
@@ -228,8 +242,12 @@ class JobRunner
         $cancelled = false;
         /** @var Throwable|null $recordError */
         $recordError = null;
+        /** @var string|null $accessLost */
+        $accessLost = null;
         $firstCheck = true;
         $nextIndex = $job->getNextIndex();
+        $itemsSinceAccessCheck = 0;
+        $lastAccessCheck = microtime(true);
 
         try {
             // The in-flight marker. A throw stops the run before the item; the executor raises it after afterBatch.
@@ -251,7 +269,8 @@ class JobRunner
                 $tool,
                 $items,
                 $job->isDryRun(),
-                $admin,
+                // Read before each item: every access re-check stores the identity it loaded.
+                fn (): User => $this->contextProvider->get()->adminUser,
                 $nextIndex,
                 /**
                  * @param array{index: int, key: string|null, status: string, error_code: string|null, message: string|null, id: int|string|null} $row
@@ -268,7 +287,18 @@ class JobRunner
                         $recordError = $e;
                     }
                 },
-                function () use ($jobId, $runId, &$lost, &$cancelled, &$recordError, &$firstCheck): bool {
+                function () use (
+                    $jobId,
+                    $runId,
+                    $job,
+                    &$lost,
+                    &$cancelled,
+                    &$recordError,
+                    &$firstCheck,
+                    &$accessLost,
+                    &$itemsSinceAccessCheck,
+                    &$lastAccessCheck
+                ): bool {
                     if ($lost || $recordError !== null) {
                         return true;
                     }
@@ -283,6 +313,14 @@ class JobRunner
                     if ($this->jobs->isCancelRequested($jobId)) {
                         $cancelled = true;
                         return true;
+                    }
+                    if (++$itemsSinceAccessCheck >= self::RECHECK_EVERY_ITEMS
+                        || microtime(true) - $lastAccessCheck >= self::RECHECK_EVERY_SECONDS
+                    ) {
+                        $itemsSinceAccessCheck = 0;
+                        $lastAccessCheck = microtime(true);
+                        $accessLost = $this->accessLostReason($jobId, $job);
+                        return $accessLost !== null;
                     }
                     return false;
                 },
@@ -324,6 +362,11 @@ class JobRunner
             $this->warnLost($jobId, $nextIndex);
             return;
         }
+        if ($accessLost !== null) {
+            // The items not yet run stay as they are, so the job can be resumed once access is back.
+            $this->finishJob($jobId, $runId, JobInterface::STATE_FAILED, $accessLost);
+            return;
+        }
         if (!$cancelled) {
             $this->finishJob($jobId, $runId, JobInterface::STATE_COMPLETED, $notice);
             return;
@@ -334,6 +377,29 @@ class JobRunner
                 $nextIndex,
                 $this->itemKeys->fromItems($items, $nextIndex, $tool->getItemKeyField())
             );
+        }
+    }
+
+    /**
+     * The claim-time access check run again mid-run, with fresh configuration and a rebuilt ACL; null while it
+     * still holds, and the admin user and token it loaded are then the ones the rest of the run uses (per-item ACL,
+     * context-aware tools). Fails closed: a check that cannot be made stops the run.
+     *
+     * @param string $jobId
+     * @param JobInterface $job
+     * @return string|null The reason to store on the failed job.
+     */
+    private function accessLostReason(string $jobId, JobInterface $job): ?string
+    {
+        try {
+            [, $context] = $this->accessGuard->authorize($job);
+            $this->contextProvider->set($context);
+            return null;
+        } catch (ForbiddenException $e) {
+            return 'FORBIDDEN: ' . $e->getMessage();
+        } catch (Throwable $e) {
+            $this->logger->error('MCP job access re-check failed.', ['job_id' => $jobId, 'exception' => $e]);
+            return self::MESSAGE_RECHECK_UNEXPECTED;
         }
     }
 

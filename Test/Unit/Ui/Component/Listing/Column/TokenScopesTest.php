@@ -76,6 +76,29 @@ class TokenScopesTest extends TestCase
     }
 
     /**
+     * @return array<string, array{0: string}>
+     */
+    public static function unusableValueProvider(): array
+    {
+        return ['empty string' => [''], 'not json' => ['oops'], 'empty list' => ['[]'], 'no strings' => ['[1]']];
+    }
+
+    /**
+     * @dataProvider unusableValueProvider
+     * @param string $stored
+     * @return void
+     */
+    public function testAnUnusableValueRendersAsNoTools(string $stored): void
+    {
+        $this->givenTokens([5 => null]);
+
+        $cell = $this->render([['id' => '5', 'scopes_json' => $stored]])[0];
+
+        self::assertStringContainsString('(no tools)', $cell);
+        self::assertStringNotContainsString('All tools', $cell);
+    }
+
+    /**
      * @return void
      */
     public function testLiteralGrantWithoutDriftShowsTheCount(): void

@@ -20,8 +20,10 @@ use Magebit\Mcp\Model\OAuth\ConsentOfferedTools;
 use Magebit\Mcp\Model\TokenFactory;
 use Magebit\Mcp\Model\TokenRepository;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\Adminhtml\ConnectionOwnerGuard;
 use Magebit\Mcp\Model\Adminhtml\FormDataPersistence;
 use Magento\Backend\App\Action;
+use Magento\Framework\Acl\Builder as AclBuilder;
 use Magento\Backend\App\Action\Context;
 use Magento\Backend\Model\View\Result\Page;
 use Magento\Backend\Model\View\Result\Redirect;
@@ -37,6 +39,7 @@ use Throwable;
 /**
  * POST `magebit_mcp/token/save` — mints a bearer; the freshly issued plaintext is
  * rendered inline on the response so it never lands in session storage.
+ * The admin user is the signed-in admin's own unless {@see ConnectionOwnerGuard} allows another.
  * Validation failures bounce back to New with the submitted form preserved via
  * the request-scoped {@see FormDataPersistence}.
  */
@@ -55,6 +58,8 @@ class Save extends Action implements HttpPostActionInterface
      * @param AclChecker $aclChecker
      * @param FormDataPersistence $formDataPersistence
      * @param ConsentOfferedTools $consentOfferedTools
+     * @param ConnectionOwnerGuard $ownerGuard
+     * @param AclBuilder $aclBuilder
      */
     public function __construct(
         Context $context,
@@ -66,7 +71,9 @@ class Save extends Action implements HttpPostActionInterface
         private readonly ToolRegistryInterface $toolRegistry,
         private readonly AclChecker $aclChecker,
         private readonly FormDataPersistence $formDataPersistence,
-        private readonly ConsentOfferedTools $consentOfferedTools
+        private readonly ConsentOfferedTools $consentOfferedTools,
+        private readonly ConnectionOwnerGuard $ownerGuard,
+        private readonly AclBuilder $aclBuilder
     ) {
         parent::__construct($context);
     }
@@ -98,6 +105,8 @@ class Save extends Action implements HttpPostActionInterface
             if ((int) $admin->getIsActive() !== 1) {
                 throw new \RuntimeException((string) __('Selected admin user is inactive.'));
             }
+            // A connection never carries a permission the signed-in admin does not hold.
+            $this->ownerGuard->assertMayIssueFor($admin);
             $scopeToolNames = $this->extractScopeToolNames($raw, $admin);
         } catch (NoSuchEntityException $e) {
             $this->preserveFormData($raw);
@@ -222,7 +231,8 @@ class Save extends Action implements HttpPostActionInterface
      * collapses to "any tool the admin's role grants at runtime" (NULL).
      * Submitted ACL ids must (a) belong to a registered tool and (b) be
      * granted by the chosen admin user's role — the latter is the
-     * server-side counterpart to the disabled-node UI guard.
+     * server-side counterpart to the disabled-node UI guard. A custom
+     * selection that names no tool is refused rather than stored as NULL.
      *
      * @param array $raw
      * @phpstan-param array<string, mixed> $raw
@@ -239,18 +249,11 @@ class Save extends Action implements HttpPostActionInterface
         }
 
         $resourceIds = $raw['resource'] ?? [];
-        if (!is_array($resourceIds) || $resourceIds === []) {
-            return [];
-        }
-
         $submitted = [];
-        foreach ($resourceIds as $resourceId) {
+        foreach (is_array($resourceIds) ? $resourceIds : [] as $resourceId) {
             if (is_string($resourceId) && trim($resourceId) !== '') {
                 $submitted[trim($resourceId)] = true;
             }
-        }
-        if ($submitted === []) {
-            return [];
         }
 
         $toolByAclId = [];
@@ -268,9 +271,14 @@ class Save extends Action implements HttpPostActionInterface
                 continue;
             }
             if (!isset($toolByAclId[$resourceId])) {
-                // ACL declared by a module that no longer ships its tool — skip
-                // silently; runtime gate is the source of truth either way.
-                continue;
+                // A grouping node of the ACL tree (a satellite's own parent resource) has no tool; the picker
+                // submits it with its children. An id the merged ACL tree does not know is refused.
+                if ($this->aclBuilder->getAcl()->hasResource($resourceId)) {
+                    continue;
+                }
+                throw new LocalizedException(
+                    __('%1 is not the permission of a registered tool.', [$resourceId])
+                );
             }
             if (!$this->aclChecker->isAllowed($admin, $resourceId)) {
                 throw new LocalizedException(
@@ -278,6 +286,13 @@ class Save extends Action implements HttpPostActionInterface
                 );
             }
             $toolNames[] = $toolByAclId[$resourceId];
+        }
+
+        if ($toolNames === []) {
+            // An empty list would be stored as NULL, which means every tool the role allows.
+            throw new LocalizedException(
+                __('Select at least one tool, or choose access to all tools.')
+            );
         }
 
         return array_values(array_unique($toolNames));

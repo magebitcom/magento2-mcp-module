@@ -17,6 +17,7 @@ use Magebit\Mcp\Api\JobSchedulerInterface;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Api\StructuredToolResultInterface;
 use Magebit\Mcp\Api\ToolResultInterface;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\Auth\AuthenticatedContext;
 use Magebit\Mcp\Model\Acl\AclChecker;
 use Magebit\Mcp\Model\Auth\AuthenticatedContextProvider;
@@ -25,6 +26,7 @@ use Magebit\Mcp\Model\Tool\Bulk\BulkExecutor;
 use Magebit\Mcp\Model\Tool\Bulk\BulkSchemaFactory;
 use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
 use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollector;
+use Magebit\Mcp\Model\Tool\Bulk\ItemAuditCollectorFactory;
 use Magebit\Mcp\Model\Tool\Bulk\ItemResult;
 use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\Framework\Exception\LocalizedException;
@@ -75,7 +77,8 @@ class BulkToolAdapterTest extends TestCase
             $this->schemaFactory,
             $this->executor,
             $this->scheduler,
-            $this->provider
+            $this->provider,
+            $this->itemAuditFactory()
         );
     }
 
@@ -278,7 +281,8 @@ class BulkToolAdapterTest extends TestCase
             $this->schemaFactory,
             new BulkExecutor($this->createMock(AclChecker::class), $this->createMock(LoggerInterface::class)),
             $this->scheduler,
-            $this->provider
+            $this->provider,
+            $this->itemAuditFactory()
         );
 
         $result = $adapter->execute(['items' => [['sku' => 'a'], ['sku' => 'b']]]);
@@ -287,5 +291,17 @@ class BulkToolAdapterTest extends TestCase
             ['total' => 2, 'ok' => 2, 'failed' => 0, 'skipped' => 0, 'item_count' => 2],
             $result->getAuditSummary()
         );
+    }
+
+    /**
+     * @return ItemAuditCollectorFactory
+     */
+    private function itemAuditFactory(): ItemAuditCollectorFactory
+    {
+        $factory = $this->createMock(ItemAuditCollectorFactory::class);
+        $factory->method('create')->willReturnCallback(
+            static fn (): ItemAuditCollector => new ItemAuditCollector(new ItemDetailTrimmer())
+        );
+        return $factory;
     }
 }

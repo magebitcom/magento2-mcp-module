@@ -35,6 +35,10 @@ class JobCanceller
      */
     public const CONNECTION_PAGE_SIZE = 50;
 
+    public const OUTCOME_CANCELLED = 'cancelled';
+    public const OUTCOME_CANCEL_REQUESTED = 'cancel_requested';
+    public const OUTCOME_FINISHED = 'finished';
+
     /**
      * @param JobRepository $jobRepository
      * @param LoggerInterface $logger
@@ -45,6 +49,29 @@ class JobCanceller
         private readonly LoggerInterface $logger,
         private readonly JobItemKeys $itemKeys
     ) {
+    }
+
+    /**
+     * Cancels one job: a queued job at once (its items are marked cancelled), a running one after its current item.
+     *
+     * @param JobInterface $job
+     * @return string One of the OUTCOME_* constants; OUTCOME_FINISHED when the job had already ended.
+     */
+    public function cancelJob(JobInterface $job): string
+    {
+        $jobId = $job->getJobId();
+        $state = $job->getState();
+        if ($state === JobInterface::STATE_QUEUED && $this->jobRepository->cancelIfQueued($jobId)) {
+            $fromIndex = $job->getNextIndex();
+            $this->jobRepository->markRemainingCancelled($jobId, $fromIndex, $this->itemKeys->forJob($job, $fromIndex));
+            return self::OUTCOME_CANCELLED;
+        }
+        if ($state === JobInterface::STATE_QUEUED || $state === JobInterface::STATE_RUNNING) {
+            // A worker may have claimed the queued job meanwhile; it then stops after the current item.
+            $this->jobRepository->requestCancel($jobId);
+            return self::OUTCOME_CANCEL_REQUESTED;
+        }
+        return self::OUTCOME_FINISHED;
     }
 
     /**

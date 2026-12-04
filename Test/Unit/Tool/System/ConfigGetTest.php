@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Test\Unit\Tool\System;
 
+use Magebit\Mcp\Exception\ForbiddenException;
+use Magebit\Mcp\Model\Config\ConfigReadAcl;
 use Magebit\Mcp\Model\Config\SensitiveFieldGuard;
 use Magebit\Mcp\Tool\System\ConfigGet;
 use Magento\Config\Model\Config\Structure;
@@ -16,6 +18,7 @@ use Magento\Config\Model\Config\Structure\Element\Group;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 class ConfigGetTest extends TestCase
 {
@@ -31,13 +34,95 @@ class ConfigGetTest extends TestCase
     // phpcs:ignore Magento2.Commenting.ClassPropertyPHPDocFormatting
     private Structure&MockObject $configStructure;
 
+    /**
+     * @phpstan-var ConfigReadAcl&MockObject
+     */
+    // phpcs:ignore Magento2.Commenting.ClassPropertyPHPDocFormatting
+    private ConfigReadAcl&MockObject $readAcl;
+
     private ConfigGet $tool;
 
     protected function setUp(): void
     {
         $this->scopeConfig = $this->createMock(ScopeConfigInterface::class);
         $this->configStructure = $this->createMock(Structure::class);
-        $this->tool = new ConfigGet($this->scopeConfig, new SensitiveFieldGuard($this->configStructure));
+        $this->readAcl = $this->createMock(ConfigReadAcl::class);
+        $this->readAcl->method('resourcesFor')->willReturnCallback(
+            static fn (string $path): ?array => str_starts_with($path, 'undeclared/')
+                ? null
+                : ['Magento_Config::config_general']
+        );
+        $this->tool = new ConfigGet(
+            $this->scopeConfig,
+            new SensitiveFieldGuard($this->configStructure),
+            $this->readAcl
+        );
+    }
+
+    public function testReadingNeedsTheConfigurationPermission(): void
+    {
+        self::assertSame('Magento_Config::config', $this->tool->getUnderlyingAclResource());
+    }
+
+    public function testReadingNeedsTheResourceOfTheDeclaringSection(): void
+    {
+        self::assertSame(
+            ['Magento_Config::config_general'],
+            $this->tool->getContextualAclResources(['path' => 'general/store_information/name'])
+        );
+    }
+
+    public function testMalformedArgumentsResolveToNoContextualResources(): void
+    {
+        self::assertSame([], $this->tool->getContextualAclResources(['path' => ['not', 'a', 'string']]));
+        self::assertSame([], $this->tool->getContextualAclResources([]));
+        self::assertSame([], $this->tool->getContextualAclResources(['path' => 'undeclared/x/y']));
+    }
+
+    /**
+     * An error while looking up the section's permission reaches the caller, which refuses the call, instead of
+     * reading as "no section permission needed".
+     *
+     * @return void
+     */
+    public function testAnErrorResolvingTheSectionPermissionIsNotSwallowed(): void
+    {
+        $this->configStructure->method('getFieldPaths')->willThrowException(new RuntimeException('structure'));
+        $tool = new ConfigGet(
+            $this->scopeConfig,
+            new SensitiveFieldGuard($this->configStructure),
+            new ConfigReadAcl($this->configStructure)
+        );
+
+        $this->expectException(RuntimeException::class);
+        $tool->getContextualAclResources(['path' => 'general/store_information/name']);
+    }
+
+    /**
+     * @return void
+     */
+    public function testNoValueIsReadWhenTheSectionPermissionCannotBeResolved(): void
+    {
+        $this->configStructure->method('getFieldPaths')->willThrowException(new RuntimeException('structure'));
+        $this->configStructure->method('getElementByConfigPath')->willReturn($this->createMock(Field::class));
+        $this->scopeConfig->expects(self::never())->method('getValue');
+        $tool = new ConfigGet(
+            $this->scopeConfig,
+            new SensitiveFieldGuard($this->configStructure),
+            new ConfigReadAcl($this->configStructure)
+        );
+
+        $this->expectException(RuntimeException::class);
+        $tool->execute(['path' => 'general/store_information/name']);
+    }
+
+    public function testUndeclaredPathIsRefused(): void
+    {
+        $this->configStructure->method('getElementByConfigPath')->willReturn(null);
+        $this->scopeConfig->expects(self::never())->method('getValue');
+
+        $this->expectException(ForbiddenException::class);
+        $this->tool->execute(['path' => 'undeclared/general/threshold']);
     }
 
     public function testGroupPathIsRejected(): void
@@ -119,28 +204,6 @@ class ConfigGetTest extends TestCase
         $decoded = $this->decodeContent($result->getContent());
         self::assertFalse($decoded['forbidden']);
         self::assertSame('Acme Storefront', $decoded['value']);
-    }
-
-    public function testDeeperLeafPathIsAllowed(): void
-    {
-        // Real Magento has 6-segment cron leaves like
-        // `crontab/default/jobs/analytics_collect_data/schedule/cron_expr`.
-        // Restricting to exactly 3 segments would break those.
-        $this->configStructure
-            ->method('getElementByConfigPath')
-            ->willReturn(null);
-        $this->scopeConfig
-            ->expects(self::once())
-            ->method('getValue')
-            ->willReturn('0 2 * * *');
-
-        $result = $this->tool->execute([
-            'path' => 'crontab/default/jobs/analytics_collect_data/schedule/cron_expr',
-        ]);
-
-        $decoded = $this->decodeContent($result->getContent());
-        self::assertFalse($decoded['forbidden']);
-        self::assertSame('0 2 * * *', $decoded['value']);
     }
 
     public function testArrayResultIsRefused(): void

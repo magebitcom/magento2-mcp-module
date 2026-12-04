@@ -13,6 +13,7 @@ use Magebit\Mcp\Api\Data\TokenInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Exception\ForbiddenException;
 use Magebit\Mcp\Model\Acl\AclChecker;
+use Magebit\Mcp\Model\Auth\AdminLock;
 use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\AuthenticatedContext;
 use Magebit\Mcp\Model\Auth\WriteAccess;
@@ -161,7 +162,7 @@ class JobAccessGuard
      * - the stored one was revoked (rotation, or the admin revoking the connection): the newest unrevoked token,
      *   expired or not, since an idle client refreshes only on its next call. None left means the connection
      *   itself was revoked, so the job is refused even when it was stored after the revoke's own cancel ran. A
-     *   live refresh token is not taken as evidence: revoking an access token leaves its refresh token alone;
+     *   revoked connection cannot gain a new token: the rotator refuses the refresh token of a revoked one;
      * - its row was deleted (the foreign key then nulls `token_id`): the newest live token, as before.
      * A personal-token job has nothing to fall back to.
      *
@@ -242,6 +243,9 @@ class JobAccessGuard
         }
         if ((int) $admin->getIsActive() !== 1) {
             throw new ForbiddenException('The admin user who started this job is no longer active.');
+        }
+        if (AdminLock::isLocked($admin)) {
+            throw new ForbiddenException('The admin user who started this job is locked.');
         }
         return $admin;
     }

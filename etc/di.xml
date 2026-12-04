@@ -120,6 +120,19 @@
         </arguments>
     </virtualType>
 
+    <!-- While AclChecker answers a permission check for an MCP caller, the user context reports that admin
+         user, so authorization plugins that look up the acting admin answer for them. -->
+    <type name="Magento\Authorization\Model\UserContextInterface">
+        <plugin name="magebit_mcp_evaluated_admin_user_context"
+                type="Magebit\Mcp\Plugin\Acl\EvaluatedAdminUserContextPlugin"/>
+    </type>
+    <!-- Optional: Hyvä Advanced Admin Permissions resolves the admin from the session in the admin panel; during
+         a check for another admin user it gets that user instead. Ignored when the module is not installed. -->
+    <type name="Hyva\AdvancedAdminPermissions\Api\AdminUserIdResolverInterface">
+        <plugin name="magebit_mcp_evaluated_admin_user_id"
+                type="Magebit\Mcp\Plugin\Acl\EvaluatedAdminUserIdPlugin"/>
+    </type>
+
     <type name="Magebit\Mcp\Model\Config\SensitiveFieldGuard">
         <arguments>
             <argument name="configStructure" xsi:type="object">
@@ -131,6 +144,14 @@
                  out through system.config.get. -->
             <argument name="blockedPrefixes" xsi:type="array">
                 <item name="magebit_mcp" xsi:type="string">magebit_mcp</item>
+            </argument>
+        </arguments>
+    </type>
+
+    <type name="Magebit\Mcp\Model\Config\ConfigReadAcl">
+        <arguments>
+            <argument name="configStructure" xsi:type="object">
+                Magebit\Mcp\Model\Config\Structure\AdminhtmlLazy
             </argument>
         </arguments>
     </type>
@@ -181,7 +202,7 @@
 
     <!-- Admin grid data source for the token listing. -->
     <virtualType name="Magebit\Mcp\Ui\Component\Listing\TokenCollection"
-                 type="Magento\Framework\View\Element\UiComponent\DataProvider\SearchResult">
+                 type="Magebit\Mcp\Ui\Component\Listing\TokenGridCollection">
         <arguments>
             <argument name="mainTable" xsi:type="string">magebit_mcp_token</argument>
             <argument name="resourceModel" xsi:type="string">
@@ -269,6 +290,12 @@
                 </item>
                 <item name="magebit_mcp_oauth_client_delete" xsi:type="object">
                     Magebit\Mcp\Console\Command\OAuthClientDeleteCommand
+                </item>
+                <item name="magebit_mcp_job_list" xsi:type="object">
+                    Magebit\Mcp\Console\Command\JobListCommand
+                </item>
+                <item name="magebit_mcp_job_cancel" xsi:type="object">
+                    Magebit\Mcp\Console\Command\JobCancelCommand
                 </item>
             </argument>
         </arguments>
