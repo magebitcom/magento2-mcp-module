@@ -157,9 +157,10 @@ class ItemAuditCollector
     /**
      * Keeps the new applied entry by lowering the string limits of every kept applied entry and the new one together.
      * Tried in order: the limit outside the replaced value; one shared limit for every string, so short ones stay
-     * whole; the replaced value's own limit, with the others cut to nothing. Each lowering at least halves the limit
-     * it changes, so a long run lowers it only a few dozen times. False, with nothing changed, when the entries do not
-     * fit even with every string cut.
+     * whole. The second search ends at every string cut to nothing, and a lower limit never makes an entry longer,
+     * so nothing else can fit when it finds nothing. Each lowering at least halves the limit it changes, so a long
+     * run lowers it only a few dozen times. False, with nothing changed, when the entries do not fit even with every
+     * string cut.
      *
      * @param array{index: int, key: string|null, status: string, detail: array<string, mixed>} $entry
      * @return bool
@@ -177,7 +178,6 @@ class ItemAuditCollector
         $phases = [
             [$this->halved($this->limit), fn (int $limit): array => [$limit, $this->protectedLimit]],
             [$this->halved($this->protectedLimit), static fn (int $limit): array => [min($limit, $current), $limit]],
-            [$this->halved($this->protectedLimit), static fn (int $limit): array => [0, $limit]],
         ];
         foreach ($phases as [$high, $limitsFor]) {
             $found = $this->largestFitting($entries, min($longest, $high), $limitsFor);

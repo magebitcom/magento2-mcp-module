@@ -253,7 +253,8 @@ class AuditLogger
     /**
      * The summary with every entry, the strings of applied ones cut to the longest length that fits, or null when they
      * do not fit even with every string cut. Tried in order: the strings other than the replaced value; every string
-     * to one shared length, so short ones stay whole; the replaced value alone, with the others cut to nothing.
+     * to one shared length, so short ones stay whole. The second search ends at every string cut to nothing, and a
+     * lower limit never makes an entry longer, so nothing else can fit when it finds nothing.
      *
      * @param array<int|string, mixed> $summary
      * @param list<mixed> $items
@@ -278,8 +279,7 @@ class AuditLogger
             $already
         );
         return $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, PHP_INT_MAX))
-            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, $limit))
-            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit(0, $limit));
+            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, $limit));
     }
 
     /**
