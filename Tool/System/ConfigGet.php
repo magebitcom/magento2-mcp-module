@@ -22,7 +22,6 @@ use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Store\Model\ScopeInterface;
-use Throwable;
 
 /**
  * MCP tool `system.config.get` — read a single `core_config_data` path.
@@ -127,12 +126,9 @@ class ConfigGet implements ToolInterface, UnderlyingAclAwareInterface, Contextua
         if (!is_string($rawPath) || $rawPath === '') {
             return [];
         }
-        try {
-            // Null (undeclared path, or a section without a resource) is refused in execute().
-            return $this->readAcl->resourcesFor($rawPath) ?? [];
-        } catch (Throwable) {
-            return [];
-        }
+        // Null (undeclared path, or a section without a resource) is refused in execute(). An error is not caught:
+        // the caller refuses a call whose section permission cannot be resolved.
+        return $this->readAcl->resourcesFor($rawPath) ?? [];
     }
 
     /**
