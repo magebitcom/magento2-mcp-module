@@ -75,7 +75,10 @@
                 comment="Tool name for tools/call rows"/>
         <column xsi:type="varchar" name="prompt_name" nullable="true" length="64"
                 comment="Prompt name for prompts/get rows"/>
-        <column xsi:type="json" name="arguments_json" nullable="true"
+        <!-- longtext, not json: on MariaDB a json column reads back as longtext, and Magento maps only
+             one json column per table back (SchemaBuilder::build). A second json column here leaves
+             "Declarative Schema is not up to date" forever, so every deploy enables maintenance. -->
+        <column xsi:type="longtext" name="arguments_json" nullable="true"
                 comment="Redacted, size-capped request arguments"/>
         <column xsi:type="json" name="result_summary_json" nullable="true"
                 comment="Tool-computed summary of the response (never the full body)"/>
