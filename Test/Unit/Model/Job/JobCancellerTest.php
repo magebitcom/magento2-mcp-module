@@ -328,6 +328,42 @@ class JobCancellerTest extends TestCase
         self::assertSame(51, $this->canceller()->cancelForRevokedToken($this->token(7, null, 11)));
     }
 
+    public function testAQueuedJobIsCancelledAndItsItemsMarked(): void
+    {
+        $job = $this->job('q1', JobInterface::STATE_QUEUED, 1, [['sku' => 'A'], ['sku' => 'B']]);
+        $this->repo->expects(self::once())->method('cancelIfQueued')->with('q1')->willReturn(true);
+        $this->repo->expects(self::once())->method('markRemainingCancelled')->with('q1', 1, [1 => 'B']);
+        $this->repo->expects(self::never())->method('requestCancel');
+
+        self::assertSame(JobCanceller::OUTCOME_CANCELLED, $this->canceller()->cancelJob($job));
+    }
+
+    public function testARunningJobIsAskedToStop(): void
+    {
+        $job = $this->job('r1', JobInterface::STATE_RUNNING, 4, []);
+        $this->repo->expects(self::once())->method('requestCancel')->with('r1');
+
+        self::assertSame(JobCanceller::OUTCOME_CANCEL_REQUESTED, $this->canceller()->cancelJob($job));
+    }
+
+    public function testAQueuedJobClaimedMeanwhileIsAskedToStop(): void
+    {
+        $job = $this->job('q2', JobInterface::STATE_QUEUED, 0, []);
+        $this->repo->method('cancelIfQueued')->willReturn(false);
+        $this->repo->expects(self::once())->method('requestCancel')->with('q2');
+
+        self::assertSame(JobCanceller::OUTCOME_CANCEL_REQUESTED, $this->canceller()->cancelJob($job));
+    }
+
+    public function testAFinishedJobIsLeftAsItIs(): void
+    {
+        $job = $this->job('f1', JobInterface::STATE_COMPLETED, 2, []);
+        $this->repo->expects(self::never())->method('requestCancel');
+        $this->repo->expects(self::never())->method('cancelIfQueued');
+
+        self::assertSame(JobCanceller::OUTCOME_FINISHED, $this->canceller()->cancelJob($job));
+    }
+
     /**
      * @return JobCanceller
      */

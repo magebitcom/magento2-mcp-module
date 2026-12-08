@@ -16,7 +16,8 @@ use Throwable;
 
 /**
  * Writes one row to `magebit_mcp_audit_log` via a raw INSERT — no repository, no model
- * events, and storage errors are swallowed so a failed write never 500s the request.
+ * events, and a failed write never 500s the request: the row is written again with both payload columns
+ * replaced by `{"__dropped__": true}`, and each failure is logged at error level with the request id.
  * {@see PiiRedactor} runs as a last-line defense and each JSON payload is capped to
  * prevent log-column DoS: arguments at {@see self::ARGUMENTS_BUDGET_BYTES}, the result summary at
  * {@see self::SUMMARY_BUDGET_BYTES}. Both columns are JSON columns (MariaDB checks `json_valid`, MySQL types them),
@@ -31,18 +32,21 @@ class AuditLogger
 
     private const TABLE = 'magebit_mcp_audit_log';
     private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+    private const DROPPED_PAYLOAD = '{"__dropped__":true}';
 
     /**
      * @param ResourceConnection $resourceConnection
      * @param DateTime $dateTime
      * @param PiiRedactor $redactor
      * @param LoggerInterface $logger
+     * @param ItemDetailTrimmer $trimmer
      */
     public function __construct(
         private readonly ResourceConnection $resourceConnection,
         private readonly DateTime $dateTime,
         private readonly PiiRedactor $redactor,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        private readonly ItemDetailTrimmer $trimmer
     ) {
     }
 
@@ -52,11 +56,29 @@ class AuditLogger
      */
     public function write(AuditContext $context): void
     {
+        $row = null;
         try {
-            $this->doWrite($context);
+            $row = $this->buildRow($context);
+            $this->insert($row);
+            return;
         } catch (Throwable $e) {
-            $this->logger->error('MCP audit log write failed.', [
+            $this->logger->error('MCP audit log write failed; retrying without the payload.', [
                 'exception' => $e,
+                'request_id' => $this->serializeRequestId($context->requestId),
+                'method' => $context->method,
+                'tool' => $context->toolName,
+            ]);
+        }
+
+        try {
+            $row ??= $this->buildRow($context, false);
+            $row[AuditEntryInterface::ARGUMENTS_JSON] = self::DROPPED_PAYLOAD;
+            $row[AuditEntryInterface::RESULT_SUMMARY_JSON] = self::DROPPED_PAYLOAD;
+            $this->insert($row);
+        } catch (Throwable $e) {
+            $this->logger->error('MCP audit log write failed; no audit row was written.', [
+                'exception' => $e,
+                'request_id' => $this->serializeRequestId($context->requestId),
                 'method' => $context->method,
                 'tool' => $context->toolName,
             ]);
@@ -64,14 +86,25 @@ class AuditLogger
     }
 
     /**
-     * @param AuditContext $context
+     * @param array<string, mixed> $row
      * @return void
      */
-    private function doWrite(AuditContext $context): void
+    private function insert(array $row): void
     {
-        $connection = $this->resourceConnection->getConnection();
+        $this->resourceConnection->getConnection()->insert(
+            $this->resourceConnection->getTableName(self::TABLE),
+            $row
+        );
+    }
 
-        $row = [
+    /**
+     * @param AuditContext $context
+     * @param bool $withPayload
+     * @return array<string, mixed>
+     */
+    private function buildRow(AuditContext $context, bool $withPayload = true): array
+    {
+        return [
             AuditEntryInterface::TOKEN_ID => $context->tokenId,
             AuditEntryInterface::ADMIN_USER_ID => $context->adminUserId,
             AuditEntryInterface::REQUEST_ID => $this->serializeRequestId($context->requestId),
@@ -79,8 +112,10 @@ class AuditLogger
             AuditEntryInterface::METHOD => $context->method,
             AuditEntryInterface::TOOL_NAME => $context->toolName,
             AuditEntryInterface::PROMPT_NAME => $context->promptName,
-            AuditEntryInterface::ARGUMENTS_JSON => $this->encodeArguments($context->arguments),
-            AuditEntryInterface::RESULT_SUMMARY_JSON => $this->encodeSummary($context->resultSummary),
+            AuditEntryInterface::ARGUMENTS_JSON => $withPayload ? $this->encodeArguments($context->arguments) : null,
+            AuditEntryInterface::RESULT_SUMMARY_JSON => $withPayload
+                ? $this->encodeSummary($context->resultSummary)
+                : null,
             AuditEntryInterface::RESPONSE_STATUS => $context->responseStatus !== ''
                 ? $context->responseStatus
                 : AuditEntryInterface::STATUS_OK,
@@ -90,8 +125,6 @@ class AuditLogger
             AuditEntryInterface::USER_AGENT => $this->truncate($context->userAgent, 255),
             AuditEntryInterface::CREATED_AT => $this->dateTime->gmtDate(),
         ];
-
-        $connection->insert($this->resourceConnection->getTableName(self::TABLE), $row);
     }
 
     /**
@@ -138,8 +171,13 @@ class AuditLogger
     }
 
     /**
-     * Keeps the largest number of leading `items` entries that fits the summary budget and adds what was left out
-     * to `items_truncated` (on top of any count the collector already set).
+     * Fits a summary with per-item detail into the summary budget without leaving applied items out.
+     *
+     * In order, until it fits: the strings of refused and failed items are cut to
+     * {@see ItemDetailTrimmer::UNAPPLIED_MAX_BYTES}; the strings of applied items are cut to the longest length that
+     * fits, the replaced (`previous`) value last; refused and failed items are left out and the strings of applied
+     * items cut again for the room that frees; and only then are trailing entries left out and counted in
+     * `items_truncated` (on top of any count the collector already set).
      *
      * @param array<int|string, mixed> $summary
      * @param list<mixed> $items
@@ -158,9 +196,38 @@ class AuditLogger
         $already = isset($summary['items_truncated']) && is_int($summary['items_truncated'])
             ? $summary['items_truncated']
             : 0;
-        // The size grows with every kept entry, so the largest count that fits is found by bisection.
+
+        $items = array_map(
+            fn (mixed $entry): mixed => $this->trimmer->isApplied($entry)
+                ? $entry
+                : $this->trimmer->trim(
+                    $entry,
+                    ItemDetailTrimmer::UNAPPLIED_MAX_BYTES,
+                    ItemDetailTrimmer::UNAPPLIED_MAX_BYTES
+                ),
+            $items
+        );
+        $candidate = $this->withLeadingItems($summary, $items, count($items), $already);
+        if ($candidate !== null && strlen($candidate) <= self::SUMMARY_BUDGET_BYTES) {
+            return $candidate;
+        }
+
+        $best = $this->withAppliedValuesCut($summary, $items, $already);
+        if ($best !== null) {
+            return $best;
+        }
+
+        // Even with every string cut, the entries do not fit: refused and failed items go first, then trailing ones.
+        $applied = array_values(array_filter($items, fn (mixed $entry): bool => $this->trimmer->isApplied($entry)));
+        $already += count($items) - count($applied);
+        $items = $applied;
+        $best = $this->withAppliedValuesCut($summary, $items, $already);
+        if ($best !== null) {
+            return $best;
+        }
+        $items = array_map(fn (mixed $entry): mixed => $this->trimmer->trim($entry, 0, 0), $items);
         $low = 0;
-        $high = count($items) - 1;
+        $high = count($items);
         $best = null;
         while ($low <= $high) {
             $mid = intdiv($low + $high, 2);
@@ -184,6 +251,63 @@ class AuditLogger
     }
 
     /**
+     * The summary with every entry, the strings of applied ones cut to the longest length that fits, or null when they
+     * do not fit even with every string cut. Tried in order: the strings other than the replaced value; every string
+     * to one shared length, so short ones stay whole. The second search ends at every string cut to nothing, and a
+     * lower limit never makes an entry longer, so nothing else can fit when it finds nothing.
+     *
+     * @param array<int|string, mixed> $summary
+     * @param list<mixed> $items
+     * @param int $already
+     * @return string|null
+     */
+    private function withAppliedValuesCut(array $summary, array $items, int $already): ?string
+    {
+        $longest = 0;
+        foreach ($items as $entry) {
+            $longest = max($longest, $this->trimmer->longestString($entry));
+        }
+        $fit = fn (int $limit, int $protectedLimit): ?string => $this->withLeadingItems(
+            $summary,
+            array_map(
+                fn (mixed $entry): mixed => $this->trimmer->isApplied($entry)
+                    ? $this->trimmer->trim($entry, $limit, $protectedLimit)
+                    : $entry,
+                $items
+            ),
+            count($items),
+            $already
+        );
+        return $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, PHP_INT_MAX))
+            ?? $this->largestFitting($longest, static fn (int $limit): ?string => $fit($limit, $limit));
+    }
+
+    /**
+     * The encoding for the largest limit in [0, $max] that fits the summary budget, or null when even 0 does not.
+     *
+     * @param int $max
+     * @param callable(int): ?string $encodeWithLimit
+     * @return string|null
+     */
+    private function largestFitting(int $max, callable $encodeWithLimit): ?string
+    {
+        $low = 0;
+        $high = $max;
+        $best = null;
+        while ($low <= $high) {
+            $mid = intdiv($low + $high, 2);
+            $candidate = $encodeWithLimit($mid);
+            if ($candidate !== null && strlen($candidate) <= self::SUMMARY_BUDGET_BYTES) {
+                $best = $candidate;
+                $low = $mid + 1;
+            } else {
+                $high = $mid - 1;
+            }
+        }
+        return $best;
+    }
+
+    /**
      * @param array<int|string, mixed> $summary
      * @param list<mixed> $items
      * @param int $keep
@@ -193,7 +317,12 @@ class AuditLogger
     private function withLeadingItems(array $summary, array $items, int $keep, int $already): ?string
     {
         $summary['items'] = array_slice($items, 0, $keep);
-        $summary['items_truncated'] = $already + count($items) - $keep;
+        $truncated = $already + count($items) - $keep;
+        if ($truncated > 0) {
+            $summary['items_truncated'] = $truncated;
+        } else {
+            unset($summary['items_truncated']);
+        }
         $encoded = json_encode($summary, self::JSON_FLAGS);
         return $encoded === false ? null : $encoded;
     }

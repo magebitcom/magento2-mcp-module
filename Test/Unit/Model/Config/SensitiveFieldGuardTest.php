@@ -149,6 +149,38 @@ class SensitiveFieldGuardTest extends TestCase
         );
     }
 
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function secretLookingPathProvider(): array
+    {
+        return [
+            'bare token' => ['analytics/general/token'],
+            'final key segment' => ['vendor/integration/key'],
+            'final _key suffix' => ['vendor/integration/signing_key'],
+            'license' => ['vendor/general/license_number'],
+            'credential' => ['vendor/general/credentials'],
+            'pwd' => ['vendor/smtp/pwd'],
+            'bearer' => ['vendor/integration/bearer'],
+            'integration key' => ['vendor/general/integration_key_value'],
+        ];
+    }
+
+    /**
+     * @dataProvider secretLookingPathProvider
+     * @param string $path
+     * @return void
+     */
+    public function testSecretLookingPathIsRejected(string $path): void
+    {
+        $this->assertSame('path_keyword_blocked', $this->guardReturning(null)->rejectionFor($path));
+    }
+
+    public function testKeyInsideAnInnerSegmentIsNotRejected(): void
+    {
+        $this->assertNull($this->guardReturning(null)->rejectionFor('catalog/keyword_search/limit'));
+    }
+
     public function testUnknownButHarmlessPathIsNotRejected(): void
     {
         $this->assertNull($this->guardReturning(null)->rejectionFor('custom/group/threshold'));

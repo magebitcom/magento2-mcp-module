@@ -19,6 +19,7 @@ use Magebit\Mcp\Model\OAuth\Client;
 use Magebit\Mcp\Model\OAuth\ClientRepository;
 use Magebit\Mcp\Model\OAuth\ConsentOfferedTools;
 use Magebit\Mcp\Model\OAuth\ConsentParamsResolver;
+use Magebit\Mcp\Api\Data\OAuth\ClientInterface;
 use Magebit\Mcp\Model\OAuth\ToolGrantResolver;
 use Magebit\Mcp\Model\Tool\WriteMode;
 use Magebit\Mcp\Model\Util\ToolDomain;
@@ -115,6 +116,35 @@ class ToolGrantResolverTest extends TestCase
         $resolver = new ToolGrantResolver($registry, $this->createMock(AclChecker::class), $offered);
 
         self::assertSame([], $resolver->offeredTools(['*'], $this->createMock(User::class)));
+    }
+
+    public function testIssuedToolsOfAWildcardGrantAreEveryToolTheRoleAllows(): void
+    {
+        self::assertNull(ToolGrantResolver::toolNamesForIssue([ClientInterface::ALLOW_ALL_TOOLS_SENTINEL]));
+    }
+
+    public function testIssuedToolsOfALiteralGrantAreThatList(): void
+    {
+        self::assertSame(['system.store.list'], ToolGrantResolver::toolNamesForIssue(['system.store.list']));
+    }
+
+    /**
+     * @return array<string, array{0: array<int, string>|null}>
+     */
+    public static function grantWithoutToolsProvider(): array
+    {
+        return ['no record' => [null], 'empty list' => [[]]];
+    }
+
+    /**
+     * @dataProvider grantWithoutToolsProvider
+     * @param array<int, string>|null $granted
+     * @return void
+     */
+    public function testAGrantWithoutToolsIsRefused(?array $granted): void
+    {
+        $this->expectException(\Magebit\Mcp\Exception\OAuthException::class);
+        ToolGrantResolver::toolNamesForIssue($granted);
     }
 
     public function testIsWildcardDetectsSentinel(): void
@@ -380,9 +410,6 @@ class ToolGrantResolverTest extends TestCase
 
         $allowed = static fn (string $resource): bool => !in_array($resource, $deniedResources, true);
         $acl = $this->createMock(AclChecker::class);
-        $acl->method('isAllowedForRole')->willReturnCallback(
-            static fn (string $role, string $resource): bool => $allowed($resource)
-        );
         $acl->method('isAllowed')->willReturnCallback(
             static fn (User $user, string $resource): bool => $allowed($resource)
         );

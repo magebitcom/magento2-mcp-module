@@ -84,7 +84,8 @@ class SchemaParityTest extends TestCase
     {
         $tool = new ConfigGet(
             $this->createMock(ScopeConfigInterface::class),
-            $this->createMock(SensitiveFieldGuard::class)
+            $this->createMock(SensitiveFieldGuard::class),
+            $this->createMock(\Magebit\Mcp\Model\Config\ConfigReadAcl::class)
         );
 
         self::assertSame([

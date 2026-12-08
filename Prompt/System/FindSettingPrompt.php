@@ -81,6 +81,7 @@ class FindSettingPrompt implements PromptInterface
                 If you're confident which path the user means:
                   1. Call system_config_get with that path at the relevant scope (default scope unless the request mentions a specific store).
                   2. Report the value plainly: "Order confirmations come from billing@example.com."
+                  3. If the call is refused, the setting is either not one shown under Stores > Configuration or sits in a settings area the user's admin role cannot open; say so plainly and suggest asking an administrator.
 
                 If you're not confident or there are multiple plausible matches:
                   1. List 2–3 candidate matches in plain English with the underlying setting they correspond to.

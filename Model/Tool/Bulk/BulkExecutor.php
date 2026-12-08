@@ -50,7 +50,8 @@ class BulkExecutor
      * @param BulkToolInterface $tool
      * @param array<int|string, array<string, mixed>> $items
      * @param bool $dryRun
-     * @param User $admin
+     * @param User|(callable(): User) $admin The admin user each item's ACL is checked for, or a callable giving
+     *        the current one before each item (a background job reloads it at every access re-check).
      * @param int $startIndex Position in array_values($items) to start from.
      * @param (callable(int, array{index: int, key: string|null, status: string, error_code: string|null, message: string|null, id: int|string|null}): void)|null $afterItem Gets each row as added to the result.
      * @param (callable(): bool)|null $shouldStop Checked before each item; true ends the loop.
@@ -68,7 +69,7 @@ class BulkExecutor
         BulkToolInterface $tool,
         array $items,
         bool $dryRun,
-        User $admin,
+        User|callable $admin,
         int $startIndex = 0,
         ?callable $afterItem = null,
         ?callable $shouldStop = null,
@@ -78,9 +79,10 @@ class BulkExecutor
     ): BatchResult {
         $items = array_values($items);
         $result = new BatchResult();
-        $auditTool = null;
+        // The tool and the collector together, or null: item detail is collected only when there are both.
+        $audit = null;
         if ($auditCollector !== null && $tool instanceof BulkItemAuditInterface) {
-            $auditTool = $tool;
+            $audit = [$tool, $auditCollector];
             $auditCollector->begin();
         }
 
@@ -108,10 +110,16 @@ class BulkExecutor
                 }
             }
             $processed = $itemResult === null;
-            $itemResult ??= $this->processOne($tool, $item, $index, $dryRun, $admin);
+            $itemResult ??= $this->processOne(
+                $tool,
+                $item,
+                $index,
+                $dryRun,
+                $admin instanceof User ? $admin : $admin()
+            );
             $result->add($index, $key, $itemResult);
-            if ($auditTool !== null && $processed) {
-                $this->collectAuditDetail($auditTool, $auditCollector, $item, $itemResult, $index, $key, $dryRun);
+            if ($audit !== null && $processed) {
+                $this->collectAuditDetail($audit[0], $audit[1], $item, $itemResult, $index, $key, $dryRun);
             }
             if ($afterItem !== null) {
                 $afterItem($index, $itemResult->toRow($index, $key));

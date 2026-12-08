@@ -61,13 +61,39 @@ class TokenCodeExchangeTest extends TestCase
     }
 
     /**
+     * @return array<string, array{0: string}>
+     */
+    public static function credentialParameterProvider(): array
+    {
+        return ['client secret' => ['client_secret'], 'code' => ['code'], 'grant type' => ['grant_type']];
+    }
+
+    /**
+     * @dataProvider credentialParameterProvider
+     * @param string $parameter
+     * @return void
+     */
+    public function testParametersInTheQueryStringAreNotRead(string $parameter): void
+    {
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+
+        $this->controller($issuer, ['sales.order.get'], null, [$parameter])->execute();
+    }
+
+    /**
      * @param AccessTokenIssuer&MockObject $issuer
      * @param array<int, string> $granted
      * @param array<int, string>|null $offered
+     * @param array<int, string> $inQueryOnly Parameters sent in the query string instead of the body.
      * @return Token
      */
-    private function controller(AccessTokenIssuer&MockObject $issuer, array $granted, ?array $offered): Token
-    {
+    private function controller(
+        AccessTokenIssuer&MockObject $issuer,
+        array $granted,
+        ?array $offered,
+        array $inQueryOnly = []
+    ): Token {
         $params = [
             'grant_type' => 'authorization_code',
             'client_id' => 'client-id',
@@ -79,8 +105,12 @@ class TokenCodeExchangeTest extends TestCase
         $request = $this->createMock(HttpRequest::class);
         $request->method('getMethod')->willReturn('POST');
         $request->method('getHeader')->willReturn(false);
+        // getParam() reads the query string and the body alike; getPost() only the body.
         $request->method('getParam')->willReturnCallback(
             static fn (string $name): ?string => $params[$name] ?? null
+        );
+        $request->method('getPost')->willReturnCallback(
+            static fn (string $name): ?string => in_array($name, $inQueryOnly, true) ? null : ($params[$name] ?? null)
         );
 
         $client = $this->createMock(Client::class);

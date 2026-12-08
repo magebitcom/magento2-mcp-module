@@ -13,6 +13,8 @@ use Magebit\Mcp\Exception\ForbiddenException;
 use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
 use Magebit\Mcp\Api\BulkToolInterface;
 use Magebit\Mcp\Model\Tool\WriteMode;
+use Magebit\Mcp\Model\Job\JobCanceller;
+use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Model\Job\JobItemKeys;
 use Magebit\Mcp\Tool\System\Job\Cancel;
 use Magento\Framework\Exception\LocalizedException;
@@ -21,7 +23,11 @@ class CancelTest extends JobToolTestCase
 {
     private function tool(): Cancel
     {
-        return new Cancel($this->contextProvider, $this->access, $this->jobs, new JobItemKeys($this->registry));
+        return new Cancel(
+            $this->contextProvider,
+            $this->access,
+            new JobCanceller($this->jobs, $this->createMock(LoggerInterface::class), new JobItemKeys($this->registry))
+        );
     }
 
     public function testMetadata(): void

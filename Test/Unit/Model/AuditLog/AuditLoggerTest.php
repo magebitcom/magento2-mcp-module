@@ -12,6 +12,7 @@ use Magebit\Mcp\Api\Data\AuditEntryInterface;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Model\AuditLog\AuditContext;
 use Magebit\Mcp\Model\AuditLog\AuditLogger;
+use Magebit\Mcp\Model\AuditLog\ItemDetailTrimmer;
 use Magebit\Mcp\Model\AuditLog\PiiRedactor;
 use Magebit\Mcp\Model\AuditLog\Strategy\FingerprintStrategy;
 use Magebit\Mcp\Model\AuditLog\TextRedactor;
@@ -56,7 +57,8 @@ class AuditLoggerTest extends TestCase
             $this->resourceConnection,
             $this->dateTime,
             $this->redactor,
-            $this->logger
+            $this->logger,
+            new ItemDetailTrimmer()
         );
     }
 
@@ -95,7 +97,13 @@ class AuditLoggerTest extends TestCase
         );
         $realRedactor = new PiiRedactor($deploymentConfig, [], $textRedactor);
 
-        $auditLogger = new AuditLogger($this->resourceConnection, $this->dateTime, $realRedactor, $this->logger);
+        $auditLogger = new AuditLogger(
+            $this->resourceConnection,
+            $this->dateTime,
+            $realRedactor,
+            $this->logger,
+            new ItemDetailTrimmer()
+        );
 
         $capturedRow = null;
         $this->connection->expects(self::once())->method('insert')
@@ -137,33 +145,111 @@ class AuditLoggerTest extends TestCase
     }
 
     /**
-     * Over budget: whole leading entries are kept, the rest are counted in `items_truncated`, and the JSON stays valid.
+     * Over budget: every entry is kept and its long values are cut to the same length, marked as truncated.
      *
      * @return void
      */
-    public function testOverBudgetItemsKeepWholeLeadingEntriesAndCountTheRest(): void
+    public function testOverBudgetItemsAreAllKeptWithTheirValuesCut(): void
     {
         $summary = ['total' => 100, 'ok' => 100, 'items' => $this->entries(100, 500)];
         $encoded = $this->writeAndCaptureSummary($summary);
 
         self::assertLessThanOrEqual(AuditLogger::SUMMARY_BUDGET_BYTES, strlen($encoded));
-        self::assertStringNotContainsString('__truncated__', $encoded);
         $decoded = json_decode($encoded, true);
         self::assertIsArray($decoded);
         self::assertSame(100, $decoded['total']);
-        self::assertIsArray($decoded['items']);
-        $kept = count($decoded['items']);
-        self::assertGreaterThan(50, $kept);
-        self::assertSame(array_slice($summary['items'], 0, $kept), $decoded['items']);
-        self::assertSame(100 - $kept, $decoded['items_truncated']);
-        // Greedy: one more entry would not have fitted.
-        $oneMore = $decoded;
-        $oneMore['items'][] = $summary['items'][$kept];
-        $oneMore['items_truncated'] = 100 - $kept - 1;
-        self::assertGreaterThan(
-            AuditLogger::SUMMARY_BUDGET_BYTES,
-            strlen((string) json_encode($oneMore, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
-        );
+        self::assertArrayNotHasKey('items_truncated', $decoded);
+        self::assertSame(range(0, 99), array_column($decoded['items'], 'index'));
+        foreach ($decoded['items'] as $i => $entry) {
+            self::assertSame('section/group/field_' . $i, $entry['key']);
+            self::assertTrue($entry['detail']['value']['__truncated__']);
+            self::assertSame(500, $entry['detail']['value']['original_bytes']);
+            $head = (string) $entry['detail']['value']['head'];
+            self::assertSame(substr((string) $summary['items'][$i]['detail']['value'], 0, strlen($head)), $head);
+        }
+    }
+
+    public function testAnOversizedRefusedItemDoesNotHideAppliedItems(): void
+    {
+        $items = [[
+            'index' => 0,
+            'key' => 'refused/path/x',
+            'status' => 'error',
+            'detail' => ['path' => 'refused/path/x', 'value' => str_repeat('x', 40000)],
+        ]];
+        for ($i = 1; $i <= 3; $i++) {
+            $items[] = [
+                'index' => $i,
+                'key' => 'web/unsecure/field_' . $i,
+                'status' => 'ok',
+                'detail' => [
+                    'path' => 'web/unsecure/field_' . $i,
+                    'scope' => 'default',
+                    'scope_code' => null,
+                    'previous' => 'old ' . $i,
+                    'value' => 'new ' . $i,
+                ],
+            ];
+        }
+        $decoded = json_decode($this->writeAndCaptureSummary(['total' => 4, 'items' => $items]), true);
+
+        self::assertIsArray($decoded);
+        self::assertCount(4, $decoded['items']);
+        self::assertSame('refused/path/x', $decoded['items'][0]['detail']['path']);
+        self::assertTrue($decoded['items'][0]['detail']['value']['__truncated__']);
+        self::assertSame(array_slice($items, 1), array_slice($decoded['items'], 1));
+    }
+
+    public function testTheNewValueIsCutBeforeThePreviousValue(): void
+    {
+        $items = [];
+        for ($i = 0; $i < 10; $i++) {
+            $items[] = [
+                'index' => $i,
+                'key' => 'design/footer/field_' . $i,
+                'status' => 'ok',
+                'detail' => [
+                    'path' => 'design/footer/field_' . $i,
+                    'previous' => str_repeat('p', 1000),
+                    'value' => str_repeat('n', 4000),
+                ],
+            ];
+        }
+        $decoded = json_decode($this->writeAndCaptureSummary(['items' => $items]), true);
+
+        self::assertIsArray($decoded);
+        self::assertCount(10, $decoded['items']);
+        foreach ($decoded['items'] as $entry) {
+            self::assertSame(str_repeat('p', 1000), $entry['detail']['previous']);
+            self::assertTrue($entry['detail']['value']['__truncated__']);
+        }
+    }
+
+    public function testEveryAppliedItemIsKeptWhenEvenThePreviousValuesMustBeCut(): void
+    {
+        $items = [];
+        for ($i = 0; $i < 50; $i++) {
+            $items[] = [
+                'index' => $i,
+                'key' => 'design/footer/field_' . $i,
+                'status' => 'ok',
+                'detail' => [
+                    'path' => 'design/footer/field_' . $i,
+                    'previous' => str_repeat('p', 2048),
+                    'value' => str_repeat('n', 2048),
+                ],
+            ];
+        }
+        $encoded = $this->writeAndCaptureSummary(['items' => $items]);
+        $decoded = json_decode($encoded, true);
+
+        self::assertLessThanOrEqual(AuditLogger::SUMMARY_BUDGET_BYTES, strlen($encoded));
+        self::assertIsArray($decoded);
+        self::assertSame(range(0, 49), array_column($decoded['items'], 'index'));
+        foreach ($decoded['items'] as $entry) {
+            self::assertSame(2048, $entry['detail']['previous']['original_bytes']);
+            self::assertNotSame('', $entry['detail']['previous']['head']);
+        }
     }
 
     /**
@@ -306,6 +392,47 @@ class AuditLoggerTest extends TestCase
      *
      * @return void
      */
+    public function testFailedInsertIsRetriedWithoutThePayloadAndLoggedWithTheRequestId(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $context = $this->contextWithSummary(['ok' => true]);
+        $context->requestId = 'req-42';
+
+        $rows = [];
+        $this->connection->expects(self::exactly(2))->method('insert')->willReturnCallback(
+            function (string $table, array $row) use (&$rows): int {
+                $rows[] = $row;
+                if (count($rows) === 1) {
+                    throw new \RuntimeException('Invalid JSON text');
+                }
+                return 1;
+            }
+        );
+        $this->logger->expects(self::once())->method('error')->with(
+            self::stringContains('payload'),
+            self::callback(static fn (array $ctx): bool => ($ctx['request_id'] ?? null) === 'req-42')
+        );
+
+        $this->auditLogger->write($context);
+
+        self::assertSame('req-42', $rows[1][AuditEntryInterface::REQUEST_ID]);
+        foreach ([AuditEntryInterface::ARGUMENTS_JSON, AuditEntryInterface::RESULT_SUMMARY_JSON] as $column) {
+            $decoded = json_decode((string) $rows[1][$column], true);
+            self::assertIsArray($decoded);
+            self::assertTrue($decoded['__dropped__'] ?? false);
+        }
+    }
+
+    public function testFailedRetryIsLoggedAgain(): void
+    {
+        $this->redactor->method('redact')->willReturnArgument(0);
+        $this->connection->expects(self::exactly(2))->method('insert')
+            ->willThrowException(new \RuntimeException('database gone'));
+        $this->logger->expects(self::exactly(2))->method('error');
+
+        $this->auditLogger->write($this->contextWithSummary(['ok' => true]));
+    }
+
     public function testItemDetailIsRedactedLikeTheRestOfTheSummary(): void
     {
         $deploymentConfig = $this->createMock(DeploymentConfig::class);
@@ -315,7 +442,13 @@ class AuditLoggerTest extends TestCase
             [],
             new TextRedactor(new FingerprintStrategy($deploymentConfig), $this->logger, ['EMAIL'])
         );
-        $auditLogger = new AuditLogger($this->resourceConnection, $this->dateTime, $realRedactor, $this->logger);
+        $auditLogger = new AuditLogger(
+            $this->resourceConnection,
+            $this->dateTime,
+            $realRedactor,
+            $this->logger,
+            new ItemDetailTrimmer()
+        );
         $row = null;
         $this->connection->method('insert')->willReturnCallback(
             static function (string $table, array $data) use (&$row): int {

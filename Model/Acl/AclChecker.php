@@ -9,23 +9,42 @@ declare(strict_types=1);
 namespace Magebit\Mcp\Model\Acl;
 
 use Magento\Framework\Acl\Builder as AclBuilder;
+use Magento\Framework\AuthorizationFactory;
+use Magento\Framework\AuthorizationInterface;
+use Magento\Framework\Authorization\Policy\Acl as AclPolicy;
 use Magento\User\Model\User;
 use Throwable;
 
 /**
- * Checks whether a specific admin user's role grants a specific ACL resource.
+ * Checks whether a specific admin user may use a specific ACL resource, giving the answer the admin panel
+ * would give that user.
  *
- * Bypasses Magento's RoleLocator (which resolves via current request context) and
- * queries the raw ACL graph via {@see User::getAclRole()} — RoleLocator is useless
- * for token-authed MCP. Laminas ACL inheritance resolves group-level grants.
+ * MCP requests have no admin session, so Magento's RoleLocator knows no role. The check runs through a
+ * {@see \Magento\Framework\Authorization} created for the user's ACL role, so plugins on
+ * `Authorization::isAllowed()` (such as Hyvä Advanced Admin Permissions' deny roles, extra roles and
+ * expiring grants) take part, and the user is published through `UserContextInterface` while it runs
+ * ({@see AclEvaluationScope}). Without such plugins the answer is the plain ACL's, as before.
+ *
+ * A resource that is not in the merged ACL tree is denied to every role, including one allowed everything.
  */
 class AclChecker
 {
     /**
+     * @var array<string, AuthorizationInterface>
+     */
+    private array $authorizations = [];
+
+    /**
      * @param AclBuilder $aclBuilder
+     * @param AuthorizationFactory $authorizationFactory
+     * @param AclPolicy $aclPolicy The ACL policy itself, not the PolicyInterface preference (allow-all by default).
+     * @param AclEvaluationScope $evaluationScope
      */
     public function __construct(
-        private readonly AclBuilder $aclBuilder
+        private readonly AclBuilder $aclBuilder,
+        private readonly AuthorizationFactory $authorizationFactory,
+        private readonly AclPolicy $aclPolicy,
+        private readonly AclEvaluationScope $evaluationScope
     ) {
     }
 
@@ -36,23 +55,33 @@ class AclChecker
      */
     public function isAllowed(User $user, string $resource): bool
     {
-        return $this->isAllowedForRole((string) $user->getAclRole(), $resource);
+        $aclRole = (string) $user->getAclRole();
+        $userId = $user->getId();
+        if ($aclRole === '' || $resource === '' || !is_scalar($userId) || (int) $userId <= 0) {
+            return false;
+        }
+        try {
+            if (!$this->aclBuilder->getAcl()->hasResource($resource)) {
+                return false;
+            }
+            return (bool) $this->evaluationScope->run(
+                (int) $userId,
+                fn (): bool => (bool) $this->authorizationFor($aclRole)->isAllowed($resource)
+            );
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
      * @param string $aclRole
-     * @param string $resource
-     * @return bool
+     * @return AuthorizationInterface
      */
-    public function isAllowedForRole(string $aclRole, string $resource): bool
+    private function authorizationFor(string $aclRole): AuthorizationInterface
     {
-        if ($aclRole === '' || $resource === '') {
-            return false;
-        }
-        try {
-            return (bool) $this->aclBuilder->getAcl()->isAllowed($aclRole, $resource);
-        } catch (Throwable) {
-            return false;
-        }
+        return $this->authorizations[$aclRole] ??= $this->authorizationFactory->create([
+            'aclPolicy' => $this->aclPolicy,
+            'roleLocator' => new FixedRoleLocator($aclRole),
+        ]);
     }
 }

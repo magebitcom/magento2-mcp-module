@@ -11,8 +11,11 @@ namespace Magebit\Mcp\Model\OAuth;
 use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Exception\OAuthException;
+use Magebit\Mcp\Model\Auth\AdminLock;
+use Magebit\Mcp\Model\Auth\AdminUserLookup;
 use Magebit\Mcp\Model\Auth\TokenHasher;
 use Magebit\Mcp\Model\TokenRepository;
+use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\Framework\Exception\NoSuchEntityException;
 
 /**
@@ -34,6 +37,8 @@ class RefreshTokenRotator
      * @param AccessTokenIssuer $accessTokenIssuer
      * @param LoggerInterface $logger
      * @param ToolRegistryInterface $toolRegistry
+     * @param AdminUserLookup $adminUserLookup
+     * @param AdminAuthorizationGate $adminAuthorizationGate
      */
     public function __construct(
         private readonly TokenHasher $tokenHasher,
@@ -42,7 +47,9 @@ class RefreshTokenRotator
         private readonly ClientRepository $clientRepository,
         private readonly AccessTokenIssuer $accessTokenIssuer,
         private readonly LoggerInterface $logger,
-        private readonly ToolRegistryInterface $toolRegistry
+        private readonly ToolRegistryInterface $toolRegistry,
+        private readonly AdminUserLookup $adminUserLookup,
+        private readonly AdminAuthorizationGate $adminAuthorizationGate
     ) {
     }
 
@@ -87,14 +94,39 @@ class RefreshTokenRotator
             throw new OAuthException('invalid_grant', 'Linked access token row missing.');
         }
 
+        // Rotation revokes the refresh before its access token, so a live refresh paired with a revoked
+        // access token means the connection itself was revoked (grid, CLI, client-wide revoke, re-auth
+        // policy). The refresh dies with it, and stays dead if the client is re-enabled or re-keyed.
+        if ($oldAccessToken->isRevoked()) {
+            if (!$this->refreshTokenRepository->revoke($storedId)) {
+                // A concurrent rotation of this refresh won and revoked both: this caller lost, which is reuse.
+                $this->revokeChain($storedId);
+                throw new OAuthException('invalid_grant', 'Refresh token reuse detected.');
+            }
+            throw new OAuthException(
+                'invalid_grant',
+                'This connection was revoked; re-authorise the connection.'
+            );
+        }
+
         try {
             $client = $this->clientRepository->getById($oauthClientId);
         } catch (NoSuchEntityException) {
             throw new OAuthException('invalid_client', 'Client no longer exists.', 401);
         }
 
-        // Resolved before anything is revoked, so a refused refresh leaves the pair untouched.
-        $toolNames = $this->replayableToolNames($oldAccessToken->getScopes());
+        // Resolved before anything is revoked, so a refused refresh leaves the pair untouched. The client's current
+        // limits apply on every refresh: its admin gate, and its tool cap, which narrows the grant and never widens it.
+        $this->assertClientStillAllowsAdmin($client, $oldAccessToken->getAdminUserId());
+        $toolNames = $this->withinClientCap(
+            $this->replayableToolNames($oldAccessToken->getScopes()),
+            $client->getAllowedTools(),
+            $oldAccessToken->getAllowWrites()
+        );
+        // The write flag never outlives the write tools: a grant narrowed to read tools only is a read-only grant,
+        // as the code exchange would issue it. A flag that was off stays off.
+        $allowWrites = $oldAccessToken->getAllowWrites()
+            && ($toolNames === null || $this->hasWriteTool($toolNames));
 
         // CAS revoke. Lost race → another caller already rotated this refresh: the row they
         // minted is downstream, so revoke the chain and signal §6.1 reuse to the caller.
@@ -104,7 +136,7 @@ class RefreshTokenRotator
         }
         $this->tokenRepository->revoke((int) $oldAccessToken->getId());
 
-        // Preserve the original grant across rotation. The OAuth-protocol scope summary
+        // Preserve the original grant across rotation, narrowed as above. The OAuth-protocol scope summary
         // is recomputed by the issuer from the tool list, so we only need to forward
         // the per-tool allowlist + write flag here, plus the record of what consent offered
         // (unchanged, so grant drift keeps counting from the original consent).
@@ -112,7 +144,7 @@ class RefreshTokenRotator
             oauthClientId: $oauthClientId,
             oauthClientName: $client->getName(),
             adminUserId: $oldAccessToken->getAdminUserId(),
-            allowWrites: $oldAccessToken->getAllowWrites(),
+            allowWrites: $allowWrites,
             toolNames: $toolNames,
             parentRefreshTokenId: $storedId,
             offeredTools: $oldAccessToken->getOfferedTools()
@@ -121,9 +153,8 @@ class RefreshTokenRotator
 
     /**
      * The grant to replay. A wildcard (null) stays the wildcard, so the connection keeps seeing new tools.
-     * A literal list loses the names that are no longer registered and never gains any. A literal list
-     * that loses every name is refused: replaying `[]` would be stored as the wildcard. A stored `[]` is
-     * legacy data the issuer already treats as the wildcard and is passed through unchanged.
+     * A literal list loses the names that are no longer registered and never gains any. A grant without
+     * tools (`[]`, or a list that loses every name) is refused: replaying `[]` would be stored as the wildcard.
      *
      * @param array<int, string>|null $scopes
      * @return array<int, string>|null
@@ -131,8 +162,14 @@ class RefreshTokenRotator
      */
     private function replayableToolNames(?array $scopes): ?array
     {
-        if ($scopes === null || $scopes === []) {
-            return $scopes;
+        if ($scopes === null) {
+            return null;
+        }
+        if ($scopes === []) {
+            throw new OAuthException(
+                'invalid_grant',
+                'This connection grants no tools; re-authorise the connection.'
+            );
         }
         $kept = array_values(array_filter(
             $scopes,
@@ -145,6 +182,96 @@ class RefreshTokenRotator
             );
         }
         return $kept;
+    }
+
+    /**
+     * @param Client $client
+     * @param int $adminUserId
+     * @return void
+     * @throws OAuthException
+     */
+    private function assertClientStillAllowsAdmin(Client $client, int $adminUserId): void
+    {
+        try {
+            $admin = $this->adminUserLookup->getById($adminUserId);
+        } catch (NoSuchEntityException) {
+            throw new OAuthException('invalid_grant', 'The admin user of this connection no longer exists.');
+        }
+        // Refused, not revoked: like a personal token, the connection works again once the admin user is
+        // reactivated or the lock has passed.
+        if ((int) $admin->getIsActive() !== 1) {
+            throw new OAuthException('invalid_grant', 'The admin user of this connection is inactive.');
+        }
+        if (AdminLock::isLocked($admin)) {
+            throw new OAuthException(
+                'invalid_grant',
+                'The admin user of this connection is locked; try again once the lock has passed.'
+            );
+        }
+        if (!$this->adminAuthorizationGate->decide($client, $admin)->isAllowed()) {
+            throw new OAuthException(
+                'invalid_grant',
+                'The client no longer allows this admin user; re-authorise the connection.'
+            );
+        }
+    }
+
+    /**
+     * The grant narrowed to what the client may grant now. A wildcard cap leaves it as it is; a literal cap turns a
+     * wildcard grant into the cap's registered tools and cuts a literal grant to the tools in both. A grant without
+     * writes keeps no write tool, so the narrowed list (and the scope summarised from it) never exceeds its write flag.
+     *
+     * @param array<int, string>|null $toolNames
+     * @param array<int, string> $clientCap
+     * @param bool $allowWrites
+     * @return array<int, string>|null
+     * @throws OAuthException When nothing is left.
+     */
+    private function withinClientCap(?array $toolNames, array $clientCap, bool $allowWrites): ?array
+    {
+        if (ToolGrantResolver::isWildcard($clientCap)) {
+            return $toolNames;
+        }
+        $kept = $toolNames === null
+            ? array_values(array_filter($clientCap, fn (string $name): bool => $this->toolRegistry->has($name)))
+            : array_values(array_intersect($toolNames, $clientCap));
+        if (!$allowWrites) {
+            $kept = array_values(array_filter($kept, fn (string $name): bool => !$this->isWriteTool($name)));
+        }
+        if ($kept === []) {
+            throw new OAuthException(
+                'invalid_grant',
+                'The client no longer allows any tool this connection was granted; re-authorise the connection.'
+            );
+        }
+        return $kept;
+    }
+
+    /**
+     * @param array<int, string> $toolNames
+     * @return bool
+     */
+    private function hasWriteTool(array $toolNames): bool
+    {
+        foreach ($toolNames as $name) {
+            if ($this->isWriteTool($name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param string $name
+     * @return bool
+     */
+    private function isWriteTool(string $name): bool
+    {
+        try {
+            return $this->toolRegistry->get($name)->getWriteMode() === WriteMode::WRITE;
+        } catch (NoSuchEntityException) {
+            return false;
+        }
     }
 
     /**

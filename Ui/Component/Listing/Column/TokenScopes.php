@@ -22,7 +22,8 @@ use Magento\Ui\Component\Listing\Columns\Column;
  * A wildcard grant reads "All tools (follows role)". A literal grant reads "N tools" plus its tool-name chips, and
  * "N tools, M missing" when the admin's role allows tools the grant lacks ({@see GrantDrift}); the missing names
  * are in the `title` in wire form. Revoked and expired rows show the plain count. The page's tokens are loaded in
- * one query. See {@see \Magebit\Mcp\Api\Data\TokenInterface::getScopes()}.
+ * one query. A stored value that is not a list of tool names reads "(no tools)", as it is enforced.
+ * See {@see \Magebit\Mcp\Api\Data\TokenInterface::getScopes()}.
  */
 class TokenScopes extends Column
 {
@@ -116,12 +117,12 @@ class TokenScopes extends Column
      */
     private function renderCell(mixed $raw, ?array $drift): string
     {
-        if (!is_string($raw) || $raw === '') {
+        if ($raw === null) {
             return $this->renderWildcard();
         }
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded) || $decoded === []) {
-            return $this->renderWildcard();
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($decoded) || !array_is_list($decoded)) {
+            return $this->renderNoTools();
         }
 
         $names = [];
@@ -131,7 +132,7 @@ class TokenScopes extends Column
             }
         }
         if ($names === []) {
-            return $this->renderWildcard();
+            return $this->renderNoTools();
         }
 
         $out = $this->renderCount(count($names), $drift === null ? [] : $drift['missing']) . ' ';
@@ -148,6 +149,18 @@ class TokenScopes extends Column
     {
         return '<span class="mcp-audit-muted">'
             . HtmlEscape::toString($this->escaper->escapeHtml((string) __('All tools (follows role)')))
+            . '</span>';
+    }
+
+    /**
+     * A stored grant that is not a list of tool names is enforced as no tools; only SQL NULL is the wildcard.
+     *
+     * @return string
+     */
+    private function renderNoTools(): string
+    {
+        return '<span class="mcp-audit-muted">'
+            . HtmlEscape::toString($this->escaper->escapeHtml((string) __('(no tools)')))
             . '</span>';
     }
 

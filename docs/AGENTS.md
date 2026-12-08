@@ -149,7 +149,7 @@ bin/magento magebit:mcp:oauth:client:create \
   --tool catalog.product.list --tool sales.order.get
 ```
 
-The redirect URI must match the client's callback **byte for byte** and must be HTTPS (`http://localhost` and `http://127.0.0.1` are allowed for development). Get it from the client's own documentation — do not guess it.
+The redirect URI must match the client's callback **byte for byte** and must be HTTPS (`http://localhost` and `http://127.0.0.1` are allowed for development), without a query string, fragment or `user:password@`; the same rule applies when a client is edited in the admin panel. Get it from the client's own documentation — do not guess it.
 
 Tool surface: repeat `--tool` for an explicit list, or pass `--allow-all-tools` to also cover tools installed later. Unknown tool names are rejected, so a typo fails loudly rather than silently narrowing the client.
 
@@ -178,7 +178,7 @@ Every tool is gated by its own admin-role permission, so a token or OAuth consen
 
 - the individual tools that role should be able to drive, under **MCP Tools**
 - **MCP OAuth — Approve Client Access** (`Magebit_Mcp::mcp_oauth_authorize`) if this admin will complete an OAuth consent. Without it the consent screen refuses them, and the client's sign-in dead-ends with nothing wrong on the client's side — an easy failure to misdiagnose
-- the management permissions the role actually needs, which are deliberately separate: `Magebit_Mcp::mcp_tokens` (bearer tokens), `Magebit_Mcp::mcp_oauth_clients` (OAuth clients), `Magebit_Mcp::mcp_audit` (audit log), `Magebit_Mcp::mcp_tool_management` (switching tools on and off), `Magebit_Mcp::mcp_prompts` (prompts), `Magebit_Mcp::config` (the module's settings)
+- the management permissions the role actually needs, which are deliberately separate: `Magebit_Mcp::mcp_tokens` (bearer tokens for the admin's own user; add `Magebit_Mcp::mcp_tokens_other_admins` to create them for other admin users whose permissions the admin also holds), `Magebit_Mcp::mcp_oauth_clients` (OAuth clients), `Magebit_Mcp::mcp_audit` (audit log), `Magebit_Mcp::mcp_tool_management` (switching tools on and off), `Magebit_Mcp::mcp_prompts` (prompts), `Magebit_Mcp::config` (the module's settings)
 
 None of this is needed for a full administrator, and none of it can be granted from the command line. Stage 6 tells you whether it landed.
 
@@ -285,6 +285,8 @@ If you minted a token or client only to test the install, remove it:
 
 ```bash
 bin/magento magebit:mcp:token:revoke <id>          # keeps the audit trail
+bin/magento magebit:mcp:job:list --state=running  # background jobs of every admin
+bin/magento magebit:mcp:job:cancel --all-open      # stop them without an MCP client
 bin/magento magebit:mcp:token:delete <id>          # removes the row
 
 bin/magento magebit:mcp:oauth:client:set-status <id> --disabled
@@ -293,7 +295,7 @@ bin/magento magebit:mcp:oauth:client:delete <id>
 
 Two things to know about revocation:
 
-- **Disabling an OAuth client** blocks new grants, and its existing tokens are refused on their next request because `/mcp` checks the client's disabled flag. `set-status --disabled` (and the admin-UI toggle) also revokes them, so they stay dead if the client is enabled again.
+- **Disabling an OAuth client** blocks new grants, and its existing tokens are refused on their next request because `/mcp` checks the client's disabled flag. `set-status --disabled` (and the admin-UI toggle) also revokes them, so they stay dead if the client is enabled again. A revoked access token's refresh token is refused too (`invalid_grant`), so a revoked connection cannot renew itself; the client has to re-authorise.
 - **Deleting an OAuth client** revokes its tokens first, from the admin panel and the CLI, because the database only clears the token's link to the client. Only the CLI's `delete --keep-tokens` leaves them valid until they expire.
 
 Rotating a client secret is the exception: it deliberately leaves live tokens working, so a client can pick up the new secret without an outage. Pass `--revoke-tokens` when the old secret may have leaked.

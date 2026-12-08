@@ -8,13 +8,19 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Test\Unit\Model\Job;
 
+use Magebit\Mcp\Api\BulkToolInterface;
 use Magebit\Mcp\Api\Data\JobInterface;
+use Magebit\Mcp\Api\LoggerInterface;
+use Magebit\Mcp\Api\ToolRegistryInterface;
 use Magebit\Mcp\Model\Config\ModuleConfig;
 use Magebit\Mcp\Model\Job\Job;
+use Magebit\Mcp\Model\Job\JobCanceller;
 use Magebit\Mcp\Model\Job\JobConnection;
 use Magebit\Mcp\Model\Job\JobFactory;
+use Magebit\Mcp\Model\Job\JobItemKeys;
 use Magebit\Mcp\Model\Job\JobRepository;
 use Magebit\Mcp\Model\ResourceModel\Job as JobResource;
+use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
 use Magento\Framework\DataObject\IdentityGeneratorInterface;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
@@ -1208,6 +1214,148 @@ class JobRepositoryTest extends TestCase
         $this->assertInstanceOf(Job::class, $job);
         return $job;
     }
+
+    /**
+     * Cancelling every open job records the key of each item not yet run, as cancelling one job by id does.
+     *
+     * @return void
+     */
+    public function testCancellingOpenJobsRecordsTheKeysOfTheirRemainingItems(): void
+    {
+        $row = [
+            'entity_id' => 5, 'job_id' => 'q1', 'tool_name' => 'catalog.product.bulk', 'admin_user_id' => 1,
+            'state' => JobInterface::STATE_QUEUED, 'next_index' => 1, 'total' => 3,
+            'items_json' => '[{"sku":"A"},{"sku":"B"},{"sku":"C"}]',
+        ];
+        $this->openJobsTable([$row]);
+
+        $jobs = iterator_to_array($this->repository->listOpen(), false);
+        self::assertCount(1, $jobs);
+
+        $bulk = $this->createMock(BulkToolInterface::class);
+        $bulk->method('getItemKeyField')->willReturn('sku');
+        $adapter = $this->createMock(BulkToolAdapter::class);
+        $adapter->method('getBulkTool')->willReturn($bulk);
+        $registry = $this->createMock(ToolRegistryInterface::class);
+        $registry->method('get')->willReturn($adapter);
+        $cancelRepository = $this->createMock(JobRepository::class);
+        $cancelRepository->method('cancelIfQueued')->with('q1')->willReturn(true);
+        $cancelRepository->expects(self::once())->method('markRemainingCancelled')
+            ->with('q1', 1, [1 => 'B', 2 => 'C']);
+        $canceller = new JobCanceller(
+            $cancelRepository,
+            $this->createMock(LoggerInterface::class),
+            new JobItemKeys($registry)
+        );
+
+        self::assertSame(JobCanceller::OUTCOME_CANCELLED, $canceller->cancelJob($jobs[0]));
+    }
+
+    /**
+     * Open jobs are read in pages, and only a queued job brings its stored items: a running job stops on its own,
+     * so cancelling it needs none.
+     *
+     * @return void
+     */
+    public function testOpenJobsAreReadInPagesWithItemsOnlyForQueuedJobs(): void
+    {
+        $rows = [];
+        $states = [
+            JobInterface::STATE_QUEUED,
+            JobInterface::STATE_RUNNING,
+            JobInterface::STATE_COMPLETED,
+            JobInterface::STATE_QUEUED,
+            JobInterface::STATE_RUNNING,
+        ];
+        foreach ($states as $i => $state) {
+            $rows[] = [
+                'entity_id' => $i + 1, 'job_id' => 'j' . ($i + 1), 'tool_name' => 'catalog.product.bulk',
+                'state' => $state, 'next_index' => 0, 'total' => 1, 'items_json' => '[{"sku":"A"}]',
+            ];
+        }
+        $queries = $this->openJobsTable($rows);
+
+        $jobs = iterator_to_array($this->repository->listOpen(2), false);
+
+        self::assertSame(['j1', 'j2', 'j4', 'j5'], array_map(static fn ($job): string => $job->getJobId(), $jobs));
+        self::assertSame([[['sku' => 'A']], [], [['sku' => 'A']], []], array_map(
+            static fn ($job): array => $job->getItems(),
+            $jobs
+        ));
+        self::assertSame([[0, 2], [2, 2], [5, 2]], $queries->getArrayCopy());
+    }
+
+    /**
+     * A jobs table for the open-job reads: answers each select with the open rows after its `entity_id`, up to its
+     * limit, holding only the selected columns, and `items_json` only for queued jobs when the select asks so.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return \ArrayObject<int, array{0: int, 1: int|null}> Each query as [after entity_id, limit].
+     */
+    private function openJobsTable(array $rows): \ArrayObject
+    {
+        /** @var \ArrayObject<int, array{0: int, 1: int|null}> $queries */
+        $queries = new \ArrayObject();
+        $this->connection->method('select')->willReturnCallback(function () use ($rows, $queries): Select {
+            $query = ['columns' => [], 'after' => 0, 'limit' => null];
+            $select = $this->createMock(Select::class);
+            $select->method('from')->willReturnCallback(
+                function (string $table, array $columns) use (&$query, $select): Select {
+                    $query['columns'] = $columns;
+                    return $select;
+                }
+            );
+            $select->method('where')->willReturnCallback(
+                function (string $condition, $value = null) use (&$query, $select): Select {
+                    if ($condition === 'entity_id > ?') {
+                        $query['after'] = (int) $value;
+                    }
+                    return $select;
+                }
+            );
+            $select->method('order')->willReturnSelf();
+            $select->method('limit')->willReturnCallback(
+                function (int $count) use (&$query, $select): Select {
+                    $query['limit'] = $count;
+                    return $select;
+                }
+            );
+            $this->fetchAllFor[spl_object_id($select)] = static function () use (&$query, $rows, $queries): array {
+                $queries[] = [$query['after'], $query['limit']];
+                $open = array_values(array_filter($rows, static fn (array $row): bool => in_array(
+                    $row['state'],
+                    [JobInterface::STATE_QUEUED, JobInterface::STATE_RUNNING],
+                    true
+                ) && $row['entity_id'] > $query['after']));
+                $open = array_slice($open, 0, $query['limit'] ?? count($open));
+                return array_map(static function (array $row) use ($query): array {
+                    $kept = [];
+                    foreach ($query['columns'] as $alias => $column) {
+                        $name = is_string($alias) ? $alias : (string) $column;
+                        $value = $row[$name] ?? null;
+                        if ($name === 'items_json' && $column instanceof Expression
+                            && str_contains((string) $column, "state = 'queued'")
+                            && $row['state'] !== JobInterface::STATE_QUEUED
+                        ) {
+                            $value = null;
+                        }
+                        $kept[$name] = $value;
+                    }
+                    return $kept;
+                }, $open);
+            };
+            return $select;
+        });
+        $this->connection->method('fetchAll')->willReturnCallback(
+            fn (Select $select): array => ($this->fetchAllFor[spl_object_id($select)])()
+        );
+        return $queries;
+    }
+
+    /**
+     * @var array<int, callable(): list<array<string, mixed>>> fetchAll answers by select, for openJobsTable().
+     */
+    private array $fetchAllFor = [];
 
     /**
      * @return Select&MockObject
