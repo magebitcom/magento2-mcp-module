@@ -11,6 +11,7 @@ namespace Magebit\Mcp\Test\Unit\Model\Util;
 use InvalidArgumentException;
 use Magebit\Mcp\Api\FieldResolverInterface;
 use Magebit\Mcp\Model\Util\ResolverPipeline;
+use Magento\Framework\Exception\LocalizedException;
 use PHPUnit\Framework\TestCase;
 
 class ResolverPipelineTest extends TestCase
@@ -93,6 +94,46 @@ class ResolverPipelineTest extends TestCase
         );
 
         $this->assertSame(['a', 'c'], $this->keysOf($plan));
+    }
+
+    public function testUnknownFieldsKeyThrowsNamingValidKeys(): void
+    {
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('Unknown key "totl" in "fields". Valid keys: identity, totals.');
+
+        $this->pipeline->plan(
+            [$this->resolver('totals', 20), $this->resolver('identity', 10)],
+            ['fields' => ['identity', 'totl']]
+        );
+    }
+
+    public function testUnknownExcludeKeyThrowsNamingValidKeys(): void
+    {
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('Unknown key "bogus" in "exclude". Valid keys: identity, totals.');
+
+        $this->pipeline->plan(
+            [$this->resolver('totals', 20), $this->resolver('identity', 10)],
+            ['exclude' => ['bogus']]
+        );
+    }
+
+    public function testScalarUnknownFieldsKeyThrows(): void
+    {
+        $this->expectException(LocalizedException::class);
+
+        $this->pipeline->plan([$this->resolver('a', 10)], ['fields' => 'b']);
+    }
+
+    public function testAdditionalKeysAreAcceptedButNotPlanned(): void
+    {
+        $plan = $this->pipeline->plan(
+            [$this->resolver('identity', 10)],
+            ['fields' => ['identity'], 'exclude' => ['items']],
+            ['items']
+        );
+
+        $this->assertSame(['identity'], $this->keysOf($plan));
     }
 
     public function testScalarFieldsArgIsTolerated(): void
