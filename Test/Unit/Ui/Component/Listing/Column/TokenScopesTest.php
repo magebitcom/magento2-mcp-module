@@ -13,6 +13,7 @@ use Magento\Framework\Escaper;
 use Magento\Framework\View\Element\UiComponent\ContextInterface;
 use Magento\Framework\View\Element\UiComponent\Processor;
 use Magento\Framework\View\Element\UiComponentFactory;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class TokenScopesTest extends TestCase
@@ -35,6 +36,7 @@ class TokenScopesTest extends TestCase
      * @param string $stored
      * @return void
      */
+    #[DataProvider('unusableValueProvider')]
     public function testAnUnusableValueRendersAsNoTools(string $stored): void
     {
         self::assertStringContainsString('(no tools)', $this->render($stored));

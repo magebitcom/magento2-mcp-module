@@ -11,6 +11,7 @@ namespace Magebit\Mcp\Test\Unit\Model;
 use Magebit\Mcp\Api\Data\TokenInterface;
 use Magebit\Mcp\Model\Token;
 use Magento\Framework\TestFramework\Unit\Helper\ObjectManager;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class TokenScopesTest extends TestCase
@@ -45,6 +46,7 @@ class TokenScopesTest extends TestCase
      * @param string $stored
      * @return void
      */
+    #[DataProvider('unusableValueProvider')]
     public function testAnUnusableStoredValueMeansNoTools(string $stored): void
     {
         self::assertSame([], $this->tokenWith($stored)->getScopes());

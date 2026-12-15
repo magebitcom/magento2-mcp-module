@@ -29,7 +29,9 @@ class HandshakeTest extends McpTestCase
         self::assertSame('2025-06-18', $result['protocolVersion'] ?? null);
         self::assertArrayHasKey('serverInfo', $result);
         self::assertArrayHasKey('capabilities', $result);
-        self::assertArrayHasKey('tools', $result['capabilities']);
+        $capabilities = $result['capabilities'];
+        self::assertIsArray($capabilities);
+        self::assertArrayHasKey('tools', $capabilities);
     }
 
     /**

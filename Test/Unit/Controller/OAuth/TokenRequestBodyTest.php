@@ -24,6 +24,7 @@ use Magebit\Mcp\Model\OAuth\RefreshTokenRotator;
 use Magebit\Mcp\Model\OAuth\ToolGrantResolver;
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\App\Response\Http as HttpResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -56,6 +57,7 @@ class TokenRequestBodyTest extends TestCase
      * @param string $parameter
      * @return void
      */
+    #[DataProvider('credentialParameterProvider')]
     public function testParametersInTheQueryStringAreNotRead(string $parameter): void
     {
         $issuer = $this->createMock(AccessTokenIssuer::class);

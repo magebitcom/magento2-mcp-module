@@ -2,3 +2,8 @@ parameters:
     level: 9
     excludePaths:
         - Test/*/_files/*
+    ignoreErrors:
+        # Magento 2.4.6 and 2.4.7 ship PHPUnit 9, which has no attributes; there the @dataProvider comment is read.
+        -
+            message: '#^Attribute class PHPUnit\\Framework\\Attributes\\DataProvider does not exist\.$#'
+            reportUnmatched: false
