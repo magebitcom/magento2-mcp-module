@@ -16,12 +16,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Newest patch of every Magento line the module supports, each on the newest PHP it allows.
+        # Every Magento line the module supports, each on the newest PHP it allows.
+        # "-latest" always picks the newest patch of that line.
         include:
-          - { magento: "2.4.6-p15", php: "8.2" }
-          - { magento: "2.4.7-p10", php: "8.3" }
-          - { magento: "2.4.8-p5", php: "8.4" }
-          - { magento: "2.4.9", php: "8.5" }
+          - { magento: "2.4.6-latest", php: "8.2" }
+          - { magento: "2.4.7-latest", php: "8.3" }
+          - { magento: "2.4.8-latest", php: "8.4" }
+          - { magento: "2.4.9-latest", php: "8.5" }
     steps:
       - name: Checkout module
         uses: actions/checkout@v4
@@ -62,12 +63,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Newest patch of every Magento line the module supports, each on the newest PHP it allows.
+        # Every Magento line the module supports, each on the newest PHP it allows.
+        # "-latest" always picks the newest patch of that line.
         include:
-          - { magento: "2.4.6-p15", php: "8.2" }
-          - { magento: "2.4.7-p10", php: "8.3" }
-          - { magento: "2.4.8-p5", php: "8.4" }
-          - { magento: "2.4.9", php: "8.5" }
+          - { magento: "2.4.6-latest", php: "8.2" }
+          - { magento: "2.4.7-latest", php: "8.3" }
+          - { magento: "2.4.8-latest", php: "8.4" }
+          - { magento: "2.4.9-latest", php: "8.5" }
     steps:
       - name: Checkout module
         uses: actions/checkout@v4
