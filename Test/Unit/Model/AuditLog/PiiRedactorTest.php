@@ -14,6 +14,7 @@ use Magebit\Mcp\Model\AuditLog\Strategy\FingerprintStrategy;
 use Magebit\Mcp\Model\AuditLog\TextRedactor;
 use Magento\Framework\App\DeploymentConfig;
 use PHPUnit\Framework\TestCase;
+use SimpleXMLElement;
 
 class PiiRedactorTest extends TestCase
 {
@@ -90,9 +91,14 @@ class PiiRedactorTest extends TestCase
         $arguments = $xml->xpath(
             '//type[@name="Magebit\Mcp\Model\AuditLog\PiiRedactor"]/arguments/argument[@name="textRedactor"]'
         );
-        self::assertNotEmpty($arguments, 'PiiRedactor has no textRedactor wiring in di.xml.');
+        self::assertIsArray($arguments);
 
-        $argument = $arguments[0];
+        $argument = $arguments[0] ?? null;
+        self::assertInstanceOf(
+            SimpleXMLElement::class,
+            $argument,
+            'PiiRedactor has no textRedactor wiring in di.xml.'
+        );
         $xsiAttributes = $argument->attributes('http://www.w3.org/2001/XMLSchema-instance');
         self::assertSame('object', (string) $xsiAttributes['type']);
         self::assertSame('Magebit\Mcp\Model\AuditLog\TextRedactor', ltrim((string) $argument, '\\'));

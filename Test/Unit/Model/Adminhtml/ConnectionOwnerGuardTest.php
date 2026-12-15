@@ -124,11 +124,12 @@ class ConnectionOwnerGuardTest extends TestCase
      */
     private function guard(?int $sessionUserId): ConnectionOwnerGuard
     {
-        $session = $this->getMockBuilder(Session::class)
-            ->disableOriginalConstructor()
-            ->addMethods(['getUser'])
-            ->getMock();
-        $session->method('getUser')->willReturn($sessionUserId === null ? null : $this->user($sessionUserId));
+        // getUser() is a magic method on the session, so it is answered through __call.
+        $sessionUser = $sessionUserId === null ? null : $this->user($sessionUserId);
+        $session = $this->createMock(Session::class);
+        $session->method('__call')->willReturnCallback(
+            static fn (string $method): ?User => $method === 'getUser' ? $sessionUser : null
+        );
 
         $acl = $this->createMock(Acl::class);
         $acl->method('getResources')->willReturn([

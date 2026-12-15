@@ -15,6 +15,7 @@ use Magento\Framework\Exception\FileSystemException;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Directory\WriteInterface;
 use Magento\TestFramework\Helper\Bootstrap;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * The log tools only read allowlisted files from `var/log`, never anything else.
@@ -62,6 +63,7 @@ class LogReaderEscalationTest extends McpTestCase
      * @param string $file
      * @return void
      */
+    #[DataProvider('forbiddenNames')]
     public function testTailRefusesName(string $file): void
     {
         $response = $this->toolsCall('system.log.tail', ['file' => $file, 'lines' => 5]);
@@ -74,6 +76,7 @@ class LogReaderEscalationTest extends McpTestCase
      * @param string $file
      * @return void
      */
+    #[DataProvider('forbiddenNames')]
     public function testGrepRefusesName(string $file): void
     {
         $response = $this->toolsCall(
@@ -167,7 +170,10 @@ class LogReaderEscalationTest extends McpTestCase
         $error = $response['body']['error'] ?? null;
         self::assertIsArray($error);
 
-        return (string) ($error['message'] ?? '');
+        $message = $error['message'] ?? '';
+        self::assertIsString($message);
+
+        return $message;
     }
 
     /**

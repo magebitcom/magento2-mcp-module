@@ -134,7 +134,7 @@ class AuthorizationOptionsValidatorTest extends TestCase
                 $collection->method('setPageSize')->willReturn($collection);
                 $collection->method('getSize')->willReturnCallback(
                     static function () use (&$requested, &$activeByUserId): int {
-                        return ($activeByUserId[$requested] ?? false) ? 1 : 0;
+                        return $requested !== null && ($activeByUserId[$requested] ?? false) ? 1 : 0;
                     }
                 );
                 return $collection;

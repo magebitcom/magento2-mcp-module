@@ -15,6 +15,7 @@ use Magebit\Mcp\Model\Tool\WriteMode;
 use Magebit\Mcp\Tool\System\ConfigSet;
 use Magento\Config\Model\Config\Structure\Element\Section;
 use Magento\Framework\Exception\LocalizedException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -86,8 +87,11 @@ class ConfigSetTest extends TestCase
     {
         $schema = $this->tool()->getInputSchema();
 
-        $this->assertIsArray($schema['properties']);
-        $this->assertSame(['default', 'websites', 'stores'], $schema['properties']['scope']['enum']);
+        $properties = $schema['properties'];
+        $this->assertIsArray($properties);
+        $scope = $properties['scope'] ?? null;
+        $this->assertIsArray($scope);
+        $this->assertSame(['default', 'websites', 'stores'], $scope['enum'] ?? null);
         $this->assertSame(['path', 'value'], $schema['required']);
     }
 
@@ -285,6 +289,7 @@ class ConfigSetTest extends TestCase
      * @param string $expected
      * @return void
      */
+    #[DataProvider('missingArgumentProvider')]
     public function testMissingOrMistypedArgumentsAreRefused(array $arguments, string $expected): void
     {
         $this->openEveryOtherGate();
@@ -362,6 +367,7 @@ class ConfigSetTest extends TestCase
      * @param array<string, mixed> $arguments
      * @return void
      */
+    #[DataProvider('unusablePathProvider')]
     public function testContextualAclIsEmptyWithoutAUsablePath(array $arguments): void
     {
         $this->writer->expects($this->never())->method('sectionFor');

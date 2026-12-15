@@ -42,9 +42,11 @@ class HappyPathTest extends McpTestCase
         self::assertArrayHasKey('websites', $payload);
         self::assertArrayHasKey('groups', $payload);
         self::assertArrayHasKey('stores', $payload);
-        self::assertNotEmpty($payload['stores'], 'Expected at least the default store view.');
+        $stores = $payload['stores'];
+        self::assertIsArray($stores);
+        self::assertNotEmpty($stores, 'Expected at least the default store view.');
 
-        $defaultStore = $payload['stores'][0];
+        $defaultStore = $stores[0] ?? null;
         self::assertIsArray($defaultStore);
         self::assertArrayHasKey('id', $defaultStore);
         self::assertArrayHasKey('code', $defaultStore);
