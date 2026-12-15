@@ -11,8 +11,17 @@ concurrency:
 
 jobs:
   phpstan:
-    name: PHPStan
+    name: PHPStan (Magento ${{ matrix.magento }}, PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Newest patch of every Magento line the module supports, each on the newest PHP it allows.
+        include:
+          - { magento: "2.4.6-p15", php: "8.2" }
+          - { magento: "2.4.7-p10", php: "8.3" }
+          - { magento: "2.4.8-p5", php: "8.4" }
+          - { magento: "2.4.9", php: "8.5" }
     steps:
       - name: Checkout module
         uses: actions/checkout@v4
@@ -24,13 +33,12 @@ jobs:
         id: magento
         uses: magebitcom/setup-magento-module-action@v1
         with:
-          magento-version: "2.4.7-p3"
-          php-version: "8.3"
+          magento-version: ${{ matrix.magento }}
+          php-version: ${{ matrix.php }}
           extra-packages: >-
             phpstan/phpstan:^2.0
             bitexpert/phpstan-magento:^0.42
             phpstan/extension-installer:^1.4
-            phpunit/phpunit:^9.5
 
       # bitexpert/phpstan-magento only invents a factory class when Composer cannot
       # find a real one, and that fallback is broken on newer phpstan/phpstan.
@@ -49,8 +57,17 @@ jobs:
           --no-progress --memory-limit=4G
 
   unit-tests:
-    name: Unit tests
+    name: Unit tests (Magento ${{ matrix.magento }}, PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Newest patch of every Magento line the module supports, each on the newest PHP it allows.
+        include:
+          - { magento: "2.4.6-p15", php: "8.2" }
+          - { magento: "2.4.7-p10", php: "8.3" }
+          - { magento: "2.4.8-p5", php: "8.4" }
+          - { magento: "2.4.9", php: "8.5" }
     steps:
       - name: Checkout module
         uses: actions/checkout@v4
@@ -62,16 +79,43 @@ jobs:
         id: magento
         uses: magebitcom/setup-magento-module-action@v1
         with:
-          magento-version: "2.4.7-p3"
-          php-version: "8.3"
+          magento-version: ${{ matrix.magento }}
+          php-version: ${{ matrix.php }}
           extra-packages: >-
             phpstan/phpstan:^2.0
             bitexpert/phpstan-magento:^0.42
             phpstan/extension-installer:^1.4
-            phpunit/phpunit:^9.5
 
       - name: Run unit tests
         working-directory: ${{ steps.magento.outputs.project-path }}
         run: >-
           vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist
           "${{ steps.magento.outputs.module-path }}/Test/Unit"
+
+  # The branch rules require checks named "PHPStan" and "Unit tests". These two jobs
+  # report under those names and pass only when every Magento version passed.
+  phpstan-result:
+    name: PHPStan
+    runs-on: ubuntu-latest
+    needs: phpstan
+    if: always()
+    steps:
+      - name: Require every phpstan matrix job to pass
+        env:
+          RESULT: ${{ needs.phpstan.result }}
+        run: |
+          echo "phpstan matrix result: $RESULT"
+          test "$RESULT" = "success"
+
+  unit-tests-result:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    if: always()
+    steps:
+      - name: Require every unit-tests matrix job to pass
+        env:
+          RESULT: ${{ needs.unit-tests.result }}
+        run: |
+          echo "unit-tests matrix result: $RESULT"
+          test "$RESULT" = "success"
