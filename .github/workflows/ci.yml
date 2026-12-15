@@ -26,8 +26,6 @@ jobs:
         with:
           magento-version: "2.4.7-p3"
           php-version: "8.3"
-          composer-auth-user: ${{ secrets.MAGENTO_AUTH_USER }}
-          composer-auth-pass: ${{ secrets.MAGENTO_AUTH_PASS }}
           extra-packages: >-
             phpstan/phpstan:^2.0
             bitexpert/phpstan-magento:^0.42
@@ -66,8 +64,6 @@ jobs:
         with:
           magento-version: "2.4.7-p3"
           php-version: "8.3"
-          composer-auth-user: ${{ secrets.MAGENTO_AUTH_USER }}
-          composer-auth-pass: ${{ secrets.MAGENTO_AUTH_PASS }}
           extra-packages: >-
             phpstan/phpstan:^2.0
             bitexpert/phpstan-magento:^0.42
