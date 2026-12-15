@@ -86,10 +86,12 @@ jobs:
             bitexpert/phpstan-magento:^0.42
             phpstan/extension-installer:^1.4
 
+      # Magento's unit test setup looks for its report settings next to phpunit.xml.dist,
+      # so PHPUnit has to be started from that folder.
       - name: Run unit tests
-        working-directory: ${{ steps.magento.outputs.project-path }}
+        working-directory: ${{ steps.magento.outputs.project-path }}/dev/tests/unit
         run: >-
-          vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist
+          ../../../vendor/bin/phpunit -c phpunit.xml.dist
           "${{ steps.magento.outputs.module-path }}/Test/Unit"
 
   # The branch rules require checks named "PHPStan" and "Unit tests". These two jobs
