@@ -24,6 +24,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @phpstan-type Envelope array{__truncated__: bool, original_bytes: int, head: string}
+ */
 class AuditLoggerTest extends TestCase
 {
     private ResourceConnection&MockObject $resourceConnection;
@@ -158,6 +161,12 @@ class AuditLoggerTest extends TestCase
         self::assertLessThanOrEqual(AuditLogger::SUMMARY_BUDGET_BYTES, strlen($encoded));
         $decoded = json_decode($encoded, true);
         self::assertIsArray($decoded);
+        /**
+         * @var array{
+         *     total: int,
+         *     items: list<array{index: int, key: string, detail: array{value: Envelope}}>
+         * } $decoded
+         */
         self::assertSame(100, $decoded['total']);
         self::assertArrayNotHasKey('items_truncated', $decoded);
         self::assertSame(range(0, 99), array_column($decoded['items'], 'index'));
@@ -195,6 +204,11 @@ class AuditLoggerTest extends TestCase
         $decoded = json_decode($this->writeAndCaptureSummary(['total' => 4, 'items' => $items]), true);
 
         self::assertIsArray($decoded);
+        /**
+         * @var array{
+         *     items: list<array{detail: array{path: string, value: Envelope}}>
+         * } $decoded
+         */
         self::assertCount(4, $decoded['items']);
         self::assertSame('refused/path/x', $decoded['items'][0]['detail']['path']);
         self::assertTrue($decoded['items'][0]['detail']['value']['__truncated__']);
@@ -219,6 +233,11 @@ class AuditLoggerTest extends TestCase
         $decoded = json_decode($this->writeAndCaptureSummary(['items' => $items]), true);
 
         self::assertIsArray($decoded);
+        /**
+         * @var array{
+         *     items: list<array{detail: array{previous: string, value: Envelope}}>
+         * } $decoded
+         */
         self::assertCount(10, $decoded['items']);
         foreach ($decoded['items'] as $entry) {
             self::assertSame(str_repeat('p', 1000), $entry['detail']['previous']);
@@ -246,6 +265,11 @@ class AuditLoggerTest extends TestCase
 
         self::assertLessThanOrEqual(AuditLogger::SUMMARY_BUDGET_BYTES, strlen($encoded));
         self::assertIsArray($decoded);
+        /**
+         * @var array{
+         *     items: list<array{index: int, detail: array{previous: Envelope}}>
+         * } $decoded
+         */
         self::assertSame(range(0, 49), array_column($decoded['items'], 'index'));
         foreach ($decoded['items'] as $entry) {
             self::assertSame(2048, $entry['detail']['previous']['original_bytes']);
@@ -361,7 +385,7 @@ class AuditLoggerTest extends TestCase
             self::fail('The envelope head is empty.');
         }
         self::assertStringStartsWith($head, $original);
-        self::assertTrue(mb_check_encoding($envelope['head'], 'UTF-8'));
+        self::assertTrue(mb_check_encoding($head, 'UTF-8'));
         /** @var array{__truncated__: true, original_bytes: int, head: string} $envelope */
         return $envelope;
     }

@@ -94,6 +94,7 @@ class ListJobsTest extends JobToolTestCase
 
         $jobs = $payload['jobs'];
         self::assertIsArray($jobs);
+        /** @var list<array<string, mixed>> $jobs */
         $split = array_map(
             static fn (array $row): array => [$row['error'], $row['notice'] ?? 'absent'],
             $jobs

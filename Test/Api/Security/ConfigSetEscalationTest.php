@@ -204,7 +204,11 @@ class ConfigSetEscalationTest extends McpTestCase
         $result = $response['body']['result'] ?? null;
         self::assertIsArray($result);
         self::assertSame($expectIsError, $result['isError'] ?? null);
-        $text = $result['content'][0]['text'] ?? null;
+        $content = $result['content'] ?? null;
+        self::assertIsArray($content);
+        $first = $content[0] ?? null;
+        self::assertIsArray($first);
+        $text = $first['text'] ?? null;
         self::assertIsString($text);
         $envelope = json_decode($text, true);
         self::assertIsArray($envelope);
