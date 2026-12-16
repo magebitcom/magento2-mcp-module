@@ -847,6 +847,16 @@ class RefreshTokenRotatorTest extends TestCase
         $this->rotatorForScopes(null, ['catalog.product.list'], $issuer)->rotate('presented', 7);
     }
 
+    public function testRefreshIsRefusedWhenAWildcardGrantMeetsACapOfUnregisteredTools(): void
+    {
+        $this->clientCap = ['gone.tool.name'];
+        $issuer = $this->createMock(AccessTokenIssuer::class);
+        $issuer->expects(self::never())->method('issue');
+
+        $this->expectException(OAuthException::class);
+        $this->rotatorForScopes(null, ['catalog.product.list'], $issuer)->rotate('presented', 7);
+    }
+
     public function testARefreshNarrowedToReadOnlyToolsClearsTheWriteFlag(): void
     {
         $this->clientCap = ['catalog.product.list'];

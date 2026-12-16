@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Magebit\Mcp\Test\Api\Security;
 
 use Magebit\Mcp\Test\Api\McpTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * `system.config.set` with a write token cannot touch protected or secret settings,
@@ -61,6 +62,7 @@ class ConfigSetEscalationTest extends McpTestCase
      * @param string $value
      * @return void
      */
+    #[DataProvider('protectedPaths')]
     public function testProtectedPathIsRefusedEvenWhenAllowlisted(string $path, string $value): void
     {
         $hadRow = ConfigState::hasRow($path);

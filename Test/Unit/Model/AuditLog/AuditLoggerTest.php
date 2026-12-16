@@ -20,6 +20,7 @@ use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\Stdlib\DateTime\DateTime;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -326,6 +327,7 @@ class AuditLoggerTest extends TestCase
      * @param string $payload
      * @return void
      */
+    #[DataProvider('overBudgetPayloadProvider')]
     public function testOverBudgetPayloadIsValidJsonWithinTheBudget(string $column, int $budget, string $payload): void
     {
         $data = ['text' => $payload, 'more' => [$payload]];
@@ -353,9 +355,12 @@ class AuditLoggerTest extends TestCase
         self::assertSame(['__truncated__', 'original_bytes', 'head'], array_keys($envelope));
         self::assertTrue($envelope['__truncated__']);
         self::assertSame(strlen($original), $envelope['original_bytes']);
-        self::assertIsString($envelope['head']);
-        self::assertNotSame('', $envelope['head']);
-        self::assertStringStartsWith($envelope['head'], $original);
+        $head = $envelope['head'];
+        self::assertIsString($head);
+        if ($head === '') {
+            self::fail('The envelope head is empty.');
+        }
+        self::assertStringStartsWith($head, $original);
         self::assertTrue(mb_check_encoding($envelope['head'], 'UTF-8'));
         /** @var array{__truncated__: true, original_bytes: int, head: string} $envelope */
         return $envelope;

@@ -21,7 +21,9 @@ use Magebit\Mcp\Model\Tool\ToolResult;
 use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Model\ScopeInterface;
+use Magento\Store\Model\StoreManagerInterface;
 
 /**
  * MCP tool `system.config.get` — read a single `core_config_data` path.
@@ -41,11 +43,13 @@ class ConfigGet implements ToolInterface, UnderlyingAclAwareInterface, Contextua
      * @param ScopeConfigInterface $scopeConfig
      * @param SensitiveFieldGuard $sensitiveFieldGuard
      * @param ConfigReadAcl $readAcl
+     * @param StoreManagerInterface $storeManager
      */
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly SensitiveFieldGuard $sensitiveFieldGuard,
-        private readonly ConfigReadAcl $readAcl
+        private readonly ConfigReadAcl $readAcl,
+        private readonly StoreManagerInterface $storeManager
     ) {
     }
 
@@ -169,6 +173,9 @@ class ConfigGet implements ToolInterface, UnderlyingAclAwareInterface, Contextua
                 __('Parameter "scope_code" is required when "scope" is "websites" or "stores".')
             );
         }
+        if ($scopeCode !== null && $scope !== ScopeConfigInterface::SCOPE_TYPE_DEFAULT) {
+            $this->assertScopeExists($scope, $scopeCode);
+        }
 
         $reason = $this->sensitiveFieldGuard->rejectionFor($path);
         if ($reason !== null) {
@@ -238,6 +245,28 @@ class ConfigGet implements ToolInterface, UnderlyingAclAwareInterface, Contextua
                 'scope_code' => $scopeCode,
             ]
         );
+    }
+
+    /**
+     * An unknown code would otherwise read as an unset value at that scope.
+     *
+     * @param string $scope
+     * @param string $scopeCode
+     * @return void
+     * @throws LocalizedException
+     */
+    private function assertScopeExists(string $scope, string $scopeCode): void
+    {
+        try {
+            if ($scope === ScopeInterface::SCOPE_WEBSITES) {
+                $this->storeManager->getWebsite($scopeCode);
+            } else {
+                $this->storeManager->getStore($scopeCode);
+            }
+        } catch (NoSuchEntityException) {
+            $label = $scope === ScopeInterface::SCOPE_WEBSITES ? 'website' : 'store view';
+            throw new LocalizedException(__('Unknown %1 scope code "%2".', $label, $scopeCode));
+        }
     }
 
     /**

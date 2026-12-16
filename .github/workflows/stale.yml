@@ -1,0 +1,39 @@
+name: Close inactive issues and pull requests
+
+on:
+  schedule:
+    # Once a day, at 03:17 UTC.
+    - cron: "17 3 * * *"
+  # Also allows starting it by hand from the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  # Lets the action remember where it stopped when there is too much for one run.
+  actions: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    name: Close inactive issues and pull requests
+    runs-on: ubuntu-latest
+    steps:
+      # A warning comes after 23 quiet days and closing 7 days later: 30 days in total.
+      # Any comment or update in between removes the warning and restarts the count.
+      - name: Warn about and close inactive issues and pull requests
+        uses: actions/stale@v11
+        with:
+          days-before-stale: 23
+          days-before-close: 7
+          stale-issue-message: >-
+            This issue has had no activity for 23 days. It will be closed in 7 days
+            unless someone comments on it or updates it.
+          stale-pr-message: >-
+            This pull request has had no activity for 23 days. It will be closed in 7 days
+            unless someone comments on it or updates it.
+          close-issue-message: >-
+            Closed because there was no activity for 30 days.
+            Please reopen it or open a new issue if this still matters.
+          close-pr-message: >-
+            Closed because there was no activity for 30 days.
+            Please reopen it or open a new pull request if this still matters.

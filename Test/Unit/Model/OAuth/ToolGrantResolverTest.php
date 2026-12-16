@@ -29,6 +29,7 @@ use Magento\Framework\Acl\AclResource\ProviderInterface;
 use Magento\Framework\Serialize\Serializer\Json;
 use Magento\User\Model\ResourceModel\User\CollectionFactory;
 use Magento\User\Model\User;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class ToolGrantResolverTest extends TestCase
@@ -141,6 +142,7 @@ class ToolGrantResolverTest extends TestCase
      * @param array<int, string>|null $granted
      * @return void
      */
+    #[DataProvider('grantWithoutToolsProvider')]
     public function testAGrantWithoutToolsIsRefused(?array $granted): void
     {
         $this->expectException(\Magebit\Mcp\Exception\OAuthException::class);

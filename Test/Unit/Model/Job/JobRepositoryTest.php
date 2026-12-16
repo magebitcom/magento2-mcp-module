@@ -28,6 +28,7 @@ use Magento\Framework\DB\Sql\Expression;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\TestFramework\Unit\Helper\ObjectManager;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -533,6 +534,7 @@ class JobRepositoryTest extends TestCase
      * @param array<string, string> $expected
      * @return void
      */
+    #[DataProvider('counterDeltaProvider')]
     public function testRecordItemMovesTheCountersByDelta(array|false $previous, string $status, array $expected): void
     {
         $updates = [];
@@ -1551,6 +1553,7 @@ class JobRepositoryTest extends TestCase
      * @param bool $writesMarker
      * @return void
      */
+    #[DataProvider('existingItemRowProvider')]
     public function testMarkItemRunningChecksTheItemsExistingRow(
         array $existing,
         string $expected,
@@ -1616,6 +1619,7 @@ class JobRepositoryTest extends TestCase
      * @param string $state
      * @return void
      */
+    #[DataProvider('endStateProvider')]
     public function testFinishTurnsALeftoverMarkerIntoInterrupted(string $state): void
     {
         $order = [];

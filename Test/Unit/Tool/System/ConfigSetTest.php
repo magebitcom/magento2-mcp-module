@@ -38,6 +38,7 @@ use Magento\Framework\App\ScopeResolverInterface;
 use Magento\Framework\App\ScopeResolverPool;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Phrase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -126,11 +127,18 @@ class ConfigSetTest extends TestCase
     {
         $schema = $this->tool()->getItemSchema();
 
-        $this->assertIsArray($schema['properties']);
-        $this->assertSame(['default', 'websites', 'stores'], $schema['properties']['scope']['enum']);
+        $properties = $schema['properties'];
+        $this->assertIsArray($properties);
+        $scope = $properties['scope'] ?? null;
+        $this->assertIsArray($scope);
+        $this->assertSame(['default', 'websites', 'stores'], $scope['enum'] ?? null);
         $this->assertSame(['path', 'value'], $schema['required']);
-        $this->assertSame('^[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+){2,}$', $schema['properties']['path']['pattern']);
-        $this->assertSame(1, $schema['properties']['scope_code']['minLength']);
+        $path = $properties['path'] ?? null;
+        $this->assertIsArray($path);
+        $this->assertSame('^[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+){2,}$', $path['pattern'] ?? null);
+        $scopeCode = $properties['scope_code'] ?? null;
+        $this->assertIsArray($scopeCode);
+        $this->assertSame(1, $scopeCode['minLength'] ?? null);
     }
 
     public function testDescriptionIsAgentFacing(): void
@@ -349,6 +357,7 @@ class ConfigSetTest extends TestCase
      * @param string $expected
      * @return void
      */
+    #[DataProvider('missingArgumentProvider')]
     public function testMissingOrMistypedFieldsAreValidationFailures(array $item, string $expected): void
     {
         $this->openEveryOtherGate();
@@ -403,6 +412,7 @@ class ConfigSetTest extends TestCase
      * @param array{status: string, error_code: string|null, message: string|null} $expected
      * @return void
      */
+    #[DataProvider('backendValueProvider')]
     public function testADryRunGivesTheRowTheRealWriteGives(string $value, array $expected): void
     {
         $this->guard->method('rejectionFor')->willReturn(null);
@@ -585,6 +595,7 @@ class ConfigSetTest extends TestCase
      * @param array<string, mixed> $item
      * @return void
      */
+    #[DataProvider('unusablePathProvider')]
     public function testItemAclIsEmptyWithoutAUsablePath(array $item): void
     {
         $this->writer->expects($this->never())->method('sectionFor');
