@@ -25,6 +25,7 @@ use Magebit\Mcp\Model\Tool\ToolAvailability;
 use Magebit\Mcp\Model\Tool\WriteMode;
 use Magento\Framework\Acl\Builder as AclBuilder;
 use Magento\User\Model\User;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -71,6 +72,7 @@ class JobAccessGuardTest extends TestCase
      * @param string $expected
      * @return void
      */
+    #[DataProvider('flipProvider')]
     public function testValueChangedBetweenTwoClaimsIsSeen(string $path, ?string $value, string $expected): void
     {
         $this->values = [

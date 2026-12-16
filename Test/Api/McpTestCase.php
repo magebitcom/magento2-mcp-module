@@ -313,8 +313,8 @@ abstract class McpTestCase extends TestCase
         self::assertSame($expectedCode, $error['code'] ?? null, sprintf(
             'Expected error.code %d, got %s (message: %s)',
             $expectedCode,
-            (string) ($error['code'] ?? 'null'),
-            (string) ($error['message'] ?? '')
+            json_encode($error['code'] ?? null),
+            json_encode($error['message'] ?? '')
         ));
     }
 }

@@ -16,6 +16,9 @@ use Magento\Config\Model\Config\Structure;
 use Magento\Config\Model\Config\Structure\Element\Field;
 use Magento\Config\Model\Config\Structure\Element\Group;
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -40,6 +43,12 @@ class ConfigGetTest extends TestCase
     // phpcs:ignore Magento2.Commenting.ClassPropertyPHPDocFormatting
     private ConfigReadAcl&MockObject $readAcl;
 
+    /**
+     * @phpstan-var StoreManagerInterface&MockObject
+     */
+    // phpcs:ignore Magento2.Commenting.ClassPropertyPHPDocFormatting
+    private StoreManagerInterface&MockObject $storeManager;
+
     private ConfigGet $tool;
 
     protected function setUp(): void
@@ -52,10 +61,12 @@ class ConfigGetTest extends TestCase
                 ? null
                 : ['Magento_Config::config_general']
         );
+        $this->storeManager = $this->createMock(StoreManagerInterface::class);
         $this->tool = new ConfigGet(
             $this->scopeConfig,
             new SensitiveFieldGuard($this->configStructure),
-            $this->readAcl
+            $this->readAcl,
+            $this->storeManager
         );
     }
 
@@ -91,7 +102,8 @@ class ConfigGetTest extends TestCase
         $tool = new ConfigGet(
             $this->scopeConfig,
             new SensitiveFieldGuard($this->configStructure),
-            new ConfigReadAcl($this->configStructure)
+            new ConfigReadAcl($this->configStructure),
+            $this->storeManager
         );
 
         $this->expectException(RuntimeException::class);
@@ -109,7 +121,8 @@ class ConfigGetTest extends TestCase
         $tool = new ConfigGet(
             $this->scopeConfig,
             new SensitiveFieldGuard($this->configStructure),
-            new ConfigReadAcl($this->configStructure)
+            new ConfigReadAcl($this->configStructure),
+            $this->storeManager
         );
 
         $this->expectException(RuntimeException::class);
@@ -204,6 +217,59 @@ class ConfigGetTest extends TestCase
         $decoded = $this->decodeContent($result->getContent());
         self::assertFalse($decoded['forbidden']);
         self::assertSame('Acme Storefront', $decoded['value']);
+    }
+
+    public function testUnknownStoreViewCodeIsAnError(): void
+    {
+        $this->storeManager->method('getStore')->with('nope')
+            ->willThrowException(new NoSuchEntityException(__('missing')));
+        $this->scopeConfig->expects(self::never())->method('getValue');
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('Unknown store view scope code "nope".');
+        $this->tool->execute(['path' => 'general/locale/code', 'scope' => 'stores', 'scope_code' => 'nope']);
+    }
+
+    public function testUnknownWebsiteCodeIsAnError(): void
+    {
+        $this->storeManager->method('getWebsite')->with('nope')
+            ->willThrowException(new NoSuchEntityException(__('missing')));
+        $this->scopeConfig->expects(self::never())->method('getValue');
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('Unknown website scope code "nope".');
+        $this->tool->execute(['path' => 'general/locale/code', 'scope' => 'websites', 'scope_code' => 'nope']);
+    }
+
+    public function testKnownScopeCodeIsRead(): void
+    {
+        $this->configStructure->method('getElementByConfigPath')->willReturn(null);
+        $this->storeManager->expects(self::once())->method('getStore')->with('default');
+        $this->scopeConfig->expects(self::once())->method('getValue')
+            ->with('general/locale/code', 'stores', 'default')
+            ->willReturn('en_US');
+
+        $result = $this->tool->execute(
+            ['path' => 'general/locale/code', 'scope' => 'stores', 'scope_code' => 'default']
+        );
+
+        self::assertSame('en_US', $this->decodeContent($result->getContent())['value']);
+    }
+
+    public function testDefaultScopeSkipsTheScopeCodeCheck(): void
+    {
+        $this->configStructure->method('getElementByConfigPath')->willReturn(null);
+        $this->storeManager->expects(self::never())->method('getStore');
+        $this->storeManager->expects(self::never())->method('getWebsite');
+        $this->scopeConfig->expects(self::once())->method('getValue')
+            ->with('general/locale/code', 'default', 'default')
+            ->willReturn('en_US');
+
+        $result = $this->tool->execute(
+            ['path' => 'general/locale/code', 'scope' => 'default', 'scope_code' => 'default']
+        );
+
+        self::assertSame('en_US', $this->decodeContent($result->getContent())['value']);
     }
 
     public function testArrayResultIsRefused(): void

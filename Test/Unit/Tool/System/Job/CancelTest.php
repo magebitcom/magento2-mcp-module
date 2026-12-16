@@ -18,6 +18,7 @@ use Magebit\Mcp\Api\LoggerInterface;
 use Magebit\Mcp\Model\Job\JobItemKeys;
 use Magebit\Mcp\Tool\System\Job\Cancel;
 use Magento\Framework\Exception\LocalizedException;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class CancelTest extends JobToolTestCase
 {
@@ -83,6 +84,7 @@ class CancelTest extends JobToolTestCase
     /**
      * @dataProvider terminalStates
      */
+    #[DataProvider('terminalStates')]
     public function testTerminalStateRefused(string $state): void
     {
         $this->jobs->method('getByJobId')->willReturn($this->job($state));

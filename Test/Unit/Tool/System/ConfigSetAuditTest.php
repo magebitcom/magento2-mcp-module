@@ -118,6 +118,7 @@ class ConfigSetAuditTest extends TestCase
         self::assertStringNotContainsString('S3cr3t-Pa55w0rd-xyz', $encoded);
         $summary = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($summary);
+        /** @var array{items: list<array{detail: array{value: string}}>} $summary */
         self::assertSame([
             'index' => 0,
             'key' => 'carriers/ups/password',

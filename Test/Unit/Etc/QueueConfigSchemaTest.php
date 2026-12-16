@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Magebit\Mcp\Test\Unit\Etc;
 
 use DOMDocument;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -27,6 +28,7 @@ class QueueConfigSchemaTest extends TestCase
      * @param string $xsd
      * @return void
      */
+    #[DataProvider('configFiles')]
     public function testFileValidatesAgainstTheOldestSupportedSchema(string $file, string $xsd): void
     {
         $previous = libxml_use_internal_errors(true);

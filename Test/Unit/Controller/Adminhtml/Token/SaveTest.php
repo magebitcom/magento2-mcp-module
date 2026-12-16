@@ -35,6 +35,7 @@ use Magento\Framework\View\LayoutInterface;
 use Magento\Framework\View\Page\Config as PageConfig;
 use Magento\Framework\View\Page\Title as PageTitle;
 use Magento\User\Model\User;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -142,11 +143,8 @@ class SaveTest extends TestCase
     {
         $this->request = $this->createMock(HttpRequest::class);
         $this->messageManager = $this->createMock(MessageManagerInterface::class);
-        $this->session = $this->getMockBuilder(Session::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getData'])
-            ->addMethods(['setData'])
-            ->getMock();
+        // setData() is a magic method on the session; a full mock takes the call through __call.
+        $this->session = $this->createMock(Session::class);
         $this->redirect = $this->getMockBuilder(Redirect::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['setPath'])
@@ -430,6 +428,7 @@ class SaveTest extends TestCase
      * @param array<int, string> $resources
      * @return void
      */
+    #[DataProvider('selectionWithoutToolsProvider')]
     public function testCustomSelectionWithoutToolsIsRefused(array $resources): void
     {
         $this->primeRequest([

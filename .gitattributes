@@ -1,0 +1,7 @@
+# Files that are only needed to work on the module. They are left out of the composer package.
+/.github        export-ignore
+/.gitattributes export-ignore
+/.gitignore     export-ignore
+/phpstan.neon   export-ignore
+/CLAUDE.md      export-ignore
+/dev            export-ignore

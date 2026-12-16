@@ -49,6 +49,7 @@ use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Phrase;
 use Magento\User\Model\User;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -536,6 +537,7 @@ class JobRunnerTest extends TestCase
      * @param string $case
      * @return void
      */
+    #[DataProvider('permissionLossProvider')]
     public function testPermissionLostFailsJob(string $case): void
     {
         $overrides = [];
@@ -618,6 +620,7 @@ class JobRunnerTest extends TestCase
      * @param bool $expected
      * @return void
      */
+    #[DataProvider('snapshotProvider')]
     public function testSnapshotOnFirstRunOnly(int $nextIndex, bool $expected): void
     {
         $provider = $this->createMock(JobSnapshotProviderInterface::class);
@@ -714,6 +717,7 @@ class JobRunnerTest extends TestCase
      * @param string $expected
      * @return void
      */
+    #[DataProvider('snapshotFailureProvider')]
     public function testSnapshotFailureFailsJobBeforeAnyItem(\Throwable $exception, string $expected): void
     {
         $provider = $this->createMock(JobSnapshotProviderInterface::class);
@@ -984,6 +988,7 @@ class JobRunnerTest extends TestCase
      * @param string $state
      * @return void
      */
+    #[DataProvider('afterBatchNoticeProvider')]
     public function testAfterBatchNoticeIsStoredOnTheJob(bool $cancel, string $state): void
     {
         $this->givenJob();
@@ -1090,6 +1095,7 @@ class JobRunnerTest extends TestCase
      * @param non-empty-string $expectedPrefix
      * @return void
      */
+    #[DataProvider('midRunRevocationProvider')]
     public function testAccessLostDuringTheRunStopsTheJob(string $case, string $expectedPrefix): void
     {
         $items = [];
@@ -1179,6 +1185,7 @@ class JobRunnerTest extends TestCase
      * @param string $expected
      * @return void
      */
+    #[DataProvider('killSwitchMessageProvider')]
     public function testKillSwitchFailsJobWithItsOwnMessage(string $case, string $expected): void
     {
         $overrides = [];
@@ -1230,6 +1237,7 @@ class JobRunnerTest extends TestCase
      * @param int|null $tokenId
      * @return void
      */
+    #[DataProvider('deletedCreatingTokenProvider')]
     public function testOAuthJobWhoseCreatingTokenWasDeletedRunsOnTheClientsLiveToken(?int $tokenId): void
     {
         $live = $this->createMock(Token::class);
@@ -1312,6 +1320,7 @@ class JobRunnerTest extends TestCase
      * @param bool $runs
      * @return void
      */
+    #[DataProvider('standInGrantProvider')]
     public function testStandInTokenGrantIsChecked(?array $scopes, bool $runs): void
     {
         $live = $this->createMock(Token::class);
@@ -1410,6 +1419,7 @@ class JobRunnerTest extends TestCase
      * @param string $why
      * @return void
      */
+    #[DataProvider('revokedPersonalTokenProvider')]
     public function testPersonalJobWhoseTokenWasRevokedIsRefusedAtClaim(string $why): void
     {
         $this->tokenRevoked = true;
@@ -1537,6 +1547,7 @@ class JobRunnerTest extends TestCase
      * @param string $why
      * @return void
      */
+    #[DataProvider('revokedOAuthConnectionProvider')]
     public function testOAuthJobWhoseConnectionWasRevokedIsRefusedAtClaim(string $why): void
     {
         $this->tokenRevoked = true;

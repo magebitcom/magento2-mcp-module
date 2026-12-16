@@ -14,6 +14,7 @@ use Magebit\Mcp\Model\Acl\AclChecker;
 use Magebit\Mcp\Model\Tool\Bulk\BulkToolAdapter;
 use Magebit\Mcp\Model\Tool\Bulk\JobToolGate;
 use Magento\User\Model\User;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class JobToolGateTest extends TestCase
@@ -23,6 +24,7 @@ class JobToolGateTest extends TestCase
      * @param string $name
      * @param bool $expected
      */
+    #[DataProvider('jobToolNames')]
     public function testIsJobToolChecksTheCanonicalPrefix(string $name, bool $expected): void
     {
         self::assertSame($expected, $this->gate([])->isJobTool($name));

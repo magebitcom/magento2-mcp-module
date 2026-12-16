@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Magebit\Mcp\Test\Unit\Model\JsonRpc;
 
+use Closure;
 use InvalidArgumentException;
 use Magebit\Mcp\Api\Data\TokenInterface;
 use Magebit\Mcp\Api\LoggerInterface;
@@ -33,11 +34,42 @@ class DispatcherTest extends TestCase
         );
     }
 
-    private function stubHandler(string $method): HandlerInterface&MockObject
+    /**
+     * A hand-written handler: PHPUnit 12 cannot mock an interface that has a method called "method".
+     *
+     * @param string $method
+     * @param Closure|null $handle
+     * @return HandlerInterface
+     */
+    private function stubHandler(string $method, ?Closure $handle = null): HandlerInterface
     {
-        $handler = $this->createMock(HandlerInterface::class);
-        $handler->expects($this->any())->method('method')->willReturn($method);
-        return $handler;
+        return new class ($method, $handle) implements HandlerInterface {
+            /**
+             * @param string $method
+             * @param Closure|null $handle
+             */
+            public function __construct(
+                private readonly string $method,
+                private readonly ?Closure $handle
+            ) {
+            }
+
+            /**
+             * @inheritDoc
+             */
+            public function method(): string
+            {
+                return $this->method;
+            }
+
+            /**
+             * @inheritDoc
+             */
+            public function handle(Request $request, AuthenticatedContext $context): ?Response
+            {
+                return $this->handle === null ? null : ($this->handle)($request, $context);
+            }
+        };
     }
 
     public function testRoutesToMatchingHandler(): void
@@ -46,15 +78,19 @@ class DispatcherTest extends TestCase
         $request = new Request(1, false, 'foo', []);
         $expected = Response::success(1, ['ok' => true]);
 
-        $handler = $this->stubHandler('foo');
-        $handler->expects($this->once())
-            ->method('handle')
-            ->with($request, $ctx)
-            ->willReturn($expected);
+        $calls = [];
+        $handler = $this->stubHandler(
+            'foo',
+            static function (Request $request, AuthenticatedContext $context) use (&$calls, $expected): Response {
+                $calls[] = [$request, $context];
+                return $expected;
+            }
+        );
 
         $dispatcher = new Dispatcher([$handler], $this->createStub(LoggerInterface::class));
 
         $this->assertSame($expected, $dispatcher->dispatch($request, $ctx));
+        $this->assertSame([[$request, $ctx]], $calls);
     }
 
     public function testReturnsMethodNotFoundForUnknownRequest(): void
@@ -83,8 +119,7 @@ class DispatcherTest extends TestCase
 
     public function testWrapsHandlerExceptionInInternalError(): void
     {
-        $handler = $this->stubHandler('boom');
-        $handler->expects($this->any())->method('handle')->willThrowException(new RuntimeException('kaboom'));
+        $handler = $this->stubHandler('boom', static fn () => throw new RuntimeException('kaboom'));
 
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())->method('error');
@@ -101,8 +136,7 @@ class DispatcherTest extends TestCase
 
     public function testSwallowsHandlerExceptionOnNotification(): void
     {
-        $handler = $this->stubHandler('boom');
-        $handler->expects($this->any())->method('handle')->willThrowException(new RuntimeException('kaboom'));
+        $handler = $this->stubHandler('boom', static fn () => throw new RuntimeException('kaboom'));
 
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())->method('error');

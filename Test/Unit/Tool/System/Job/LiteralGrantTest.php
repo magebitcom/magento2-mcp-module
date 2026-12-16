@@ -18,6 +18,7 @@ use Magebit\Mcp\Tool\System\Job\Get;
 use Magebit\Mcp\Tool\System\Job\ListJobs;
 use Magebit\Mcp\Tool\System\Job\Resume;
 use Magento\Framework\MessageQueue\PublisherInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * A literal grant only reaches the jobs of the tools it was granted; a wildcard grant reaches all the admin's jobs.
@@ -32,6 +33,7 @@ class LiteralGrantTest extends JobToolTestCase
      * @param string $toolKey
      * @param string $state
      */
+    #[DataProvider('jobTools')]
     public function testLiteralGrantIsRefusedAJobOfAToolOutsideItsGrant(string $toolKey, string $state): void
     {
         $this->grant([self::TOOL, 'cms.page.update']);
@@ -53,6 +55,7 @@ class LiteralGrantTest extends JobToolTestCase
      * @param string $toolKey
      * @param string $state
      */
+    #[DataProvider('jobTools')]
     public function testLiteralGrantReachesAJobOfAToolInItsGrant(string $toolKey, string $state): void
     {
         $this->grant([self::TOOL]);
@@ -66,6 +69,7 @@ class LiteralGrantTest extends JobToolTestCase
      * @param string $toolKey
      * @param string $state
      */
+    #[DataProvider('jobTools')]
     public function testWildcardGrantReachesAnyOwnJob(string $toolKey, string $state): void
     {
         $this->grant(null);

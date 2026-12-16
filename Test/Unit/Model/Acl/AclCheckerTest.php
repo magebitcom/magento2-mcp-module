@@ -20,6 +20,7 @@ use Magento\Framework\AuthorizationFactory;
 use Magento\User\Model\User;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 use RuntimeException;
 
 class AclCheckerTest extends TestCase
@@ -60,7 +61,23 @@ class AclCheckerTest extends TestCase
             fn (array $data): Authorization => $this->pluggedAuthorization($data['aclPolicy'], $data['roleLocator'])
         );
 
-        $this->checker = new AclChecker($this->aclBuilder, $factory, new AclPolicy($this->aclBuilder), $this->scope);
+        $this->checker = new AclChecker($this->aclBuilder, $factory, $this->aclPolicy(), $this->scope);
+    }
+
+    /**
+     * Magento 2.4.9 gave the policy a role context, which it otherwise takes from the object manager.
+     *
+     * @return AclPolicy
+     */
+    private function aclPolicy(): AclPolicy
+    {
+        $arguments = [$this->aclBuilder];
+        $roleContext = 'Magento\\Framework\\Acl\\Role\\CurrentRoleContext';
+        if (class_exists($roleContext)) {
+            $arguments[] = new $roleContext();
+        }
+
+        return (new ReflectionClass(AclPolicy::class))->newInstanceArgs($arguments);
     }
 
     /**

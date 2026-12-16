@@ -13,6 +13,7 @@ use Magento\Config\Model\Config\Backend\Encrypted;
 use Magento\Config\Model\Config\Structure;
 use Magento\Config\Model\Config\Structure\Element\Field;
 use Magento\Config\Model\Config\Structure\Element\Group;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -171,6 +172,7 @@ class SensitiveFieldGuardTest extends TestCase
      * @param string $path
      * @return void
      */
+    #[DataProvider('secretLookingPathProvider')]
     public function testSecretLookingPathIsRejected(string $path): void
     {
         $this->assertSame('path_keyword_blocked', $this->guardReturning(null)->rejectionFor($path));

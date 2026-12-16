@@ -10,6 +10,7 @@ namespace Magebit\Mcp\Test\Unit\Model\Job;
 
 use Magebit\Mcp\Model\Job\ConsumerRunnerProbe;
 use Magento\Framework\App\DeploymentConfig;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class ConsumerRunnerProbeTest extends TestCase
@@ -39,6 +40,7 @@ class ConsumerRunnerProbeTest extends TestCase
      * @param bool $expected
      * @return void
      */
+    #[DataProvider('cases')]
     public function testIsStartedByCron(mixed $config, bool $expected): void
     {
         $deployment = $this->createMock(DeploymentConfig::class);

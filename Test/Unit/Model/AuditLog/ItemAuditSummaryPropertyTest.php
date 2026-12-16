@@ -136,6 +136,17 @@ class ItemAuditSummaryPropertyTest extends TestCase
         self::assertIsArray($summary['items']);
         $applied = end($summary['items']);
         self::assertIsArray($applied);
+        /**
+         * @var array{
+         *     detail: array{
+         *         path: string,
+         *         scope: string,
+         *         scope_code: string|null,
+         *         value: string,
+         *         previous: array<string, bool|int|string>
+         *     }
+         * } $applied
+         */
         self::assertSame(
             ['path' => 'general/store_information/name', 'scope' => 'default', 'scope_code' => null],
             array_intersect_key($applied['detail'], ['path' => 1, 'scope' => 1, 'scope_code' => 1])

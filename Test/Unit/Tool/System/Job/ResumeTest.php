@@ -16,6 +16,7 @@ use Magebit\Mcp\Tool\System\Job\Resume;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\MessageQueue\PublisherInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 
@@ -54,6 +55,7 @@ class ResumeTest extends JobToolTestCase
     /**
      * @dataProvider refusedStates
      */
+    #[DataProvider('refusedStates')]
     public function testOnlyFailedOrCancelled(string $state): void
     {
         $this->jobs->method('getByJobId')->willReturn($this->job($state));
@@ -112,6 +114,7 @@ class ResumeTest extends JobToolTestCase
      *
      * @dataProvider raceProvider
      */
+    #[DataProvider('raceProvider')]
     public function testLostRequeueReportsTheRace(?string $stateAfter, string $expected): void
     {
         $reads = 0;

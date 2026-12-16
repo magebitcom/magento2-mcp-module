@@ -14,6 +14,7 @@ use Magebit\Mcp\Model\Tool\WriteMode;
 use Magebit\Mcp\Tool\System\Job\Get;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class GetTest extends JobToolTestCase
 {
@@ -60,6 +61,7 @@ class GetTest extends JobToolTestCase
      *
      * @dataProvider endedWithNoticeProvider
      */
+    #[DataProvider('endedWithNoticeProvider')]
     public function testStoredTextOnAnEndedJobShowsAsNotice(string $state): void
     {
         $text = "The items were processed, but the tool's follow-up step after the batch failed; see the store log.";
