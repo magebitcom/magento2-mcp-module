@@ -2,6 +2,16 @@
   <img src="docs/header.svg" alt="Sample MCP session: an operator asks why a customer's order hasn't arrived; the AI calls three MCP tools and reports the order status, shipment progress, and customer history." width="100%">
 </p>
 
+<p align="center">
+  <a href="https://packagist.org/packages/magebitcom/magento2-mcp-module"><img src="https://img.shields.io/packagist/v/magebitcom/magento2-mcp-module?label=version" alt="Latest version"></a>
+  <a href="https://packagist.org/packages/magebitcom/magento2-mcp-module"><img src="https://img.shields.io/packagist/dt/magebitcom/magento2-mcp-module?label=installs" alt="Total installs"></a>
+  <a href="https://github.com/magebitcom/magento2-mcp-module/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/magebitcom/magento2-mcp-module/ci.yml?branch=master&label=CI" alt="CI status"></a>
+  <img src="https://img.shields.io/packagist/dependency-v/magebitcom/magento2-mcp-module/php" alt="PHP version">
+  <img src="https://img.shields.io/badge/Magento-2.4.x-f26322?logo=magento&logoColor=white" alt="Magento 2.4.x">
+  <a href="https://modelcontextprotocol.io/specification/2025-06-18"><img src="https://img.shields.io/badge/MCP-2025--03--26%20%7C%202025--06--18-6f42c1" alt="MCP protocol versions 2025-03-26 and 2025-06-18"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/packagist/l/magebitcom/magento2-mcp-module" alt="License"></a>
+</p>
+
 # Magento 2 MCP module
 
 Extensible [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-06-18) server for Magento 2. Connect your store to any MCP-compatible AI agent — read and mutate customer, product, CMS or sales data, fetch reports, manage configuration, and more.
